@@ -1,0 +1,45 @@
+[
+    {
+        "iconUrl": "https://phimapi.com",
+        "fileHash": "sha256-ab544831667b10ee06ba731c846b649803ce9f3bf77574c5a2e827e522aa8e5a",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/huynhsang0603/addon-cloudstream",
+        "fileSize": 27284,
+        "status": 1,
+        "language": "vi",
+        "authors": [
+            "VSMOV"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime"
+        ],
+        "version": 1,
+        "internalName": "KKPhimProvider",
+        "description": "Ngu\u1ed3n phim KKPhim t\u1ed1c \u0111\u1ed9 cao cho TV",
+        "url": "https://raw.githubusercontent.com/huynhsang0603/addon-cloudstream/builds/KKPhimProvider.cs3",
+        "name": "KKPhimProvider"
+    },
+    {
+        "fileHash": "sha256-1697354dc2ef90e0fdcf3a1267f54767c33ece75d4d2f7bb99bb78dcbbc5da7f",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/huynhsang0603/addon-cloudstream",
+        "fileSize": 27552,
+        "status": 1,
+        "language": "vi",
+        "authors": [
+            "VSMOV"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime"
+        ],
+        "version": 1,
+        "internalName": "VSMOVProvider",
+        "description": "Ngu\u1ed3n phim t\u1eeb VSMOV API",
+        "url": "https://raw.githubusercontent.com/huynhsang0603/addon-cloudstream/builds/VSMOVProvider.cs3",
+        "name": "VSMOVProvider"
+    }
+]

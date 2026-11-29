@@ -20,8 +20,7 @@ class KKPhimProvider : MainAPI() {
         "$mainUrl/v1/api/danh-sach/phim-bo" to "Phim Bộ Mới",
         "$mainUrl/v1/api/danh-sach/phim-le" to "Phim Lẻ Mới",
         "$mainUrl/v1/api/danh-sach/hoat-hinh" to "Phim Hoạt Hình",
-        "$mainUrl/v1/api/danh-sach/tv-shows" to "TV Shows",
-        "$mainUrl/v1/api/danh-sach/phim-vietsub" to "Phim Vietsub",
+  
         "$mainUrl/v1/api/danh-sach/phim-thuyet-minh" to "Phim Thuyết Minh",
         "$mainUrl/v1/api/danh-sach/phim-long-tieng" to "Phim Lồng Tiếng"
     )

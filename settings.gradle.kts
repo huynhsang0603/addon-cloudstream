@@ -1,6 +1,5 @@
 include(
     ":VSMOVProvider",
-    ":KKPhimProvider",
-    ":OPhimProvider",
-    ":NguonCProvider"
+    ":KKPhimProvider"
+
 )

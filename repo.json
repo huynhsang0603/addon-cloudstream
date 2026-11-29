@@ -1,0 +1,8 @@
+{
+  "name": "Kho Phim Việt TV (VSMOV & KKPhim)",
+  "description": "Kho tiện ích xem phim chất lượng cao cho TV",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://githubusercontent.com"
+  ]
+}

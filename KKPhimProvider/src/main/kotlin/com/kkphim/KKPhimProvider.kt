@@ -19,7 +19,7 @@ class KKPhimProvider : MainAPI() {
         "$mainUrl/v1/api/danh-sach/phim-bo" to "Phim Bộ Mới",
         "$mainUrl/v1/api/danh-sach/phim-le" to "Phim Lẻ Mới",
         "$mainUrl/v1/api/danh-sach/hoat-hinh" to "Phim Hoạt Hình",
-        "$mainUrl/v1/api/danh-sach/tv-shows" to "TV Shows",
+     
         "$mainUrl/v1/api/danh-sach/phim-vietsub" to "Phim Vietsub",
         "$mainUrl/v1/api/danh-sach/phim-thuyet-minh" to "Phim Thuyết Minh",
         "$mainUrl/v1/api/danh-sach/phim-long-tieng" to "Phim Lồng Tiếng"
@@ -71,7 +71,7 @@ class KKPhimProvider : MainAPI() {
 
         if (!tmdbId.isNullOrBlank() && type != "single") {
             try {
-                val tmdbUrl = "https://themoviedb.org"
+                val tmdbUrl = "https://www.themoviedb.org"
                 val tmdbJson = app.get(tmdbUrl, timeout = 3L).text
                 val epBlockRegex = Regex("\\{\"air_date\".*?\"episode_number\":(\\d+).*?\\}")
                 for (m in epBlockRegex.findAll(tmdbJson)) {

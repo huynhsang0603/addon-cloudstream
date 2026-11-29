@@ -34,7 +34,7 @@ subprojects {
     apply(plugin = "com.lagradost.cloudstream3.gradle")
 
     cloudstream {
-        setRepo(System.getenv("GITHUB_REPOSITORY") ?: "https://github.com")
+        setRepo(System.getenv("GITHUB_REPOSITORY") ?: "https://github.com/huynhsang0603/addon-cloudstream")
     }
 
     android {

@@ -1,10 +1,10 @@
 [
     {
         "iconUrl": "https://phimapi.com",
-        "fileHash": "sha256-ab544831667b10ee06ba731c846b649803ce9f3bf77574c5a2e827e522aa8e5a",
+        "fileHash": "sha256-5a275405fbd79c5cd72bf58a3042353e959d4d4ed0b6adee7a941dbd42fb0b71",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/huynhsang0603/addon-cloudstream",
-        "fileSize": 27284,
+        "fileSize": 31339,
         "status": 1,
         "language": "vi",
         "authors": [
@@ -15,9 +15,9 @@
             "TvSeries",
             "Anime"
         ],
-        "version": 1,
+        "version": 3,
         "internalName": "KKPhimProvider",
-        "description": "Ngu\u1ed3n phim KKPhim t\u1ed1c \u0111\u1ed9 cao cho TV",
+        "description": "Ngu\u1ed3n phim KKPhim  t\u1ed1c \u0111\u1ed9 cao cho TV",
         "url": "https://raw.githubusercontent.com/huynhsang0603/addon-cloudstream/builds/KKPhimProvider.cs3",
         "name": "KKPhimProvider"
     },

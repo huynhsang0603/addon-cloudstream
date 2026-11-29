@@ -2,7 +2,6 @@ package com.kkphim
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import com.kkphim.KKPhimUtils.decodeJsonString
 import com.kkphim.KKPhimUtils.extractString
 import com.kkphim.KKPhimUtils.fixImageUrl
 import com.kkphim.KKPhimUtils.parseItemsFromJson
@@ -20,7 +19,8 @@ class KKPhimProvider : MainAPI() {
         "$mainUrl/v1/api/danh-sach/phim-bo" to "Phim Bộ Mới",
         "$mainUrl/v1/api/danh-sach/phim-le" to "Phim Lẻ Mới",
         "$mainUrl/v1/api/danh-sach/hoat-hinh" to "Phim Hoạt Hình",
-  
+        "$mainUrl/v1/api/danh-sach/tv-shows" to "TV Shows",
+        "$mainUrl/v1/api/danh-sach/phim-vietsub" to "Phim Vietsub",
         "$mainUrl/v1/api/danh-sach/phim-thuyet-minh" to "Phim Thuyết Minh",
         "$mainUrl/v1/api/danh-sach/phim-long-tieng" to "Phim Lồng Tiếng"
     )
@@ -42,33 +42,59 @@ class KKPhimProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
-        val movieSection = resText.substringBefore("\"episodes\"")
+        val apiUrl = if (url.contains("/v1/api/")) url else url.replace("$mainUrl/phim/", "$mainUrl/v1/api/phim/")
+        val resText = app.get(apiUrl, headers = mapOf("Accept" to "application/json")).text
+
+        val itemBlock = resText.substringAfter("\"item\":", resText)
+        val movieSection = itemBlock.substringBefore("\"episodes\"")
+
         val title = extractString(movieSection, "name") ?: return null
+        val originName = extractString(movieSection, "origin_name")
+        val fullTitle = if (!originName.isNullOrBlank() && originName != title) "$title - $originName" else title
 
-        // KKPhim: poster_url thường là ảnh dọc, thumb_url là ảnh ngang (hoặc ngược lại)
-        val rawPoster = fixImageUrl(extractString(movieSection, "poster_url"))
         val rawThumb = fixImageUrl(extractString(movieSection, "thumb_url"))
+        val rawPoster = fixImageUrl(extractString(movieSection, "poster_url"))
+        val verticalPoster = rawThumb ?: rawPoster
+        val horizontalBanner = rawPoster ?: rawThumb
 
-        val verticalPoster = rawPoster ?: rawThumb
-        val horizontalBanner = rawThumb ?: rawPoster
-
-        val content = extractString(movieSection, "content")?.replace(Regex("<[^>]*>"), "")
+        val content = extractString(movieSection, "content")?.replace(Regex("<[^>]*>"), "")?.trim()
         val type = extractString(movieSection, "type")
         val year = Regex("\"year\"\\s*:\\s*(\\d{4})").find(movieSection)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val timePerEp = extractString(movieSection, "time") ?: ""
 
-        val episodesSection = resText.substringAfter("\"episodes\"", "")
-        val serverRegex = Regex("\"server_name\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"\\s*,\\s*\"server_data\"\\s*:\\s*\\[(.*?)\\]")
-        val epObjectRegex = Regex("\\{([^{}]+)\\}")
+        val tmdbBlock = Regex("\"tmdb\"\\s*:\\s*\\{([^}]+)\\}").find(movieSection)?.groupValues?.getOrNull(1) ?: ""
+        val tmdbId = extractString(tmdbBlock, "id")
+        val tmdbSeason = Regex("\"season\"\\s*:\\s*(\\d+)").find(tmdbBlock)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
 
-        data class EpData(val server: String, val m3u8: String, val embed: String, val epThumb: String?)
+        data class TmdbEpMeta(val stillUrl: String?, val overview: String?, val epTitle: String?)
+        val tmdbEpMap = HashMap<Int, TmdbEpMeta>()
 
+        if (!tmdbId.isNullOrBlank() && type != "single") {
+            try {
+                val tmdbUrl = "https://themoviedb.org"
+                val tmdbJson = app.get(tmdbUrl, timeout = 3L).text
+                val epBlockRegex = Regex("\\{\"air_date\".*?\"episode_number\":(\\d+).*?\\}")
+                for (m in epBlockRegex.findAll(tmdbJson)) {
+                    val b = m.value
+                    val epNo = m.groupValues.getOrNull(1)?.toIntOrNull() ?: continue
+                    val still = extractString(b, "still_path")?.let { "https://tmdb.org" }
+                    val ov = extractString(b, "overview")?.takeIf { it.isNotBlank() }
+                    val epT = extractString(b, "name")?.takeIf { it.isNotBlank() }
+                    tmdbEpMap[epNo] = TmdbEpMeta(still, ov, epT)
+                }
+            } catch (_: Exception) { }
+        }
+
+        val episodesSection = itemBlock.substringAfter("\"episodes\"", "")
+        val serverSplit = episodesSection.split("\"server_name\"")
+
+        data class EpData(val server: String, val m3u8: String, val embed: String, val filename: String)
         val subEpMap = LinkedHashMap<String, MutableList<EpData>>()
         val dubEpMap = LinkedHashMap<String, MutableList<EpData>>()
 
-        for (sMatch in serverRegex.findAll(episodesSection)) {
-            val rawServerName = decodeJsonString(sMatch.groupValues.getOrNull(1) ?: "")
-            val serverDataBlock = sMatch.groupValues.getOrNull(2) ?: ""
+        for (i in 1 until serverSplit.size) {
+            val block = "\"server_name\"" + serverSplit[i]
+            val rawServerName = extractString(block, "server_name") ?: "Server $i"
             val lowerServer = rawServerName.lowercase()
 
             val isDub = lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") ||
@@ -76,17 +102,19 @@ class KKPhimProvider : MainAPI() {
                 lowerServer.contains("dub")
 
             val targetMap = if (isDub) dubEpMap else subEpMap
-            for (epObjMatch in epObjectRegex.findAll(serverDataBlock)) {
-                val epObj = epObjMatch.groupValues.getOrNull(1) ?: continue
+            val serverDataPart = block.substringAfter("\"server_data\"", "")
+            val epObjRegex = Regex("\\{([^{}]+)\\}")
+
+            for (epMatch in epObjRegex.findAll(serverDataPart)) {
+                val epObj = epMatch.groupValues.getOrNull(1) ?: continue
                 val epName = extractString(epObj, "name") ?: continue
                 val m3u8Url = extractString(epObj, "link_m3u8") ?: ""
                 val embedUrl = extractString(epObj, "link_embed") ?: ""
-                val epSpecificThumb = fixImageUrl(extractString(epObj, "thumb_url"))
-                    ?: fixImageUrl(extractString(epObj, "poster_url"))
+                val fileName = extractString(epObj, "filename") ?: ""
 
                 if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
                     targetMap.getOrPut(epName) { mutableListOf() }
-                        .add(EpData(rawServerName, m3u8Url, embedUrl, epSpecificThumb))
+                        .add(EpData(rawServerName, m3u8Url, embedUrl, fileName))
                 }
             }
         }
@@ -94,15 +122,29 @@ class KKPhimProvider : MainAPI() {
         fun buildEpisodes(map: Map<String, List<EpData>>, tag: String): List<Episode> {
             return map.map { (epName, items) ->
                 val epNum = epName.filter { it.isDigit() }.toIntOrNull()
-                val baseTitle = if (epNum != null) "Tập $epName" else epName
+                val tmdbMeta = if (epNum != null) tmdbEpMap[epNum] else null
+
+                val displayEpTitle = when {
+                    !tmdbMeta?.epTitle.isNullOrBlank() -> "${tmdbMeta?.epTitle} [$tag]"
+                    epNum != null -> "Tập $epNum [$tag]"
+                    else -> "$epName [$tag]"
+                }
+
+                val epDescription = tmdbMeta?.overview
+                    ?: buildString {
+                        append("Phim $title - $epName ($tag).")
+                        if (timePerEp.isNotBlank()) append(" Thời lượng: $timePerEp.")
+                        if (!content.isNullOrBlank()) append(" ${content.take(140)}...")
+                    }
+
                 val payload = items.joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
-                val customThumb = items.firstNotNullOfOrNull { it.epThumb }
 
                 newEpisode(payload) {
-                    this.name = "$baseTitle [$tag]"
-                    this.season = 1
+                    this.name = displayEpTitle
+                    this.season = tmdbSeason
                     this.episode = epNum
-                    this.posterUrl = customThumb ?: horizontalBanner
+                    this.posterUrl = tmdbMeta?.stillUrl ?: horizontalBanner
+                    this.description = epDescription
                 }
             }
         }
@@ -113,14 +155,14 @@ class KKPhimProvider : MainAPI() {
         return if (type == "single" && subEpisodes.size <= 1 && dubEpisodes.size <= 1) {
             val combined = (subEpMap.values.flatten() + dubEpMap.values.flatten())
                 .joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
-            newMovieLoadResponse(title, url, TvType.Movie, combined) {
+            newMovieLoadResponse(fullTitle, apiUrl, TvType.Movie, combined) {
                 this.posterUrl = verticalPoster
                 this.backgroundPosterUrl = horizontalBanner
                 this.year = year
                 this.plot = content
             }
         } else {
-            newAnimeLoadResponse(title, url, TvType.TvSeries) {
+            newAnimeLoadResponse(fullTitle, apiUrl, TvType.TvSeries) {
                 this.posterUrl = verticalPoster
                 this.backgroundPosterUrl = horizontalBanner
                 this.year = year

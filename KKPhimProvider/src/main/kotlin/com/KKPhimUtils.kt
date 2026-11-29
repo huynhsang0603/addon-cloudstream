@@ -36,7 +36,7 @@ object KKPhimUtils {
         val q = qualityStr?.uppercase() ?: return null
         return when {
             q.contains("4K") || q.contains("2160") -> SearchQuality.FourK
-            q.contains("HD") || q.contains("1080") || q.contains("720") -> SearchQuality.HD
+            q.contains("FHD") || q.contains("HD") || q.contains("1080") || q.contains("720") -> SearchQuality.HD
             q.contains("CAM") -> SearchQuality.Cam
             else -> null
         }
@@ -44,7 +44,6 @@ object KKPhimUtils {
 
     fun MainAPI.parseItemsFromJson(jsonText: String): List<SearchResponse> {
         val results = ArrayList<SearchResponse>()
-        // Khớp cả định dạng JSON của /danh-sach/ và /v1/api/danh-sach/
         val itemRegex = Regex("\\{\"tmdb\":.*?\"year\":\\d+[^}]*\\}")
 
         for (m in itemRegex.findAll(jsonText)) {
@@ -52,9 +51,10 @@ object KKPhimUtils {
             val title = extractString(block, "name") ?: continue
             val slug = extractString(block, "slug") ?: continue
 
-            val rawPoster = fixImageUrl(extractString(block, "poster_url"))
+            // Trong KKPhim: thumb_url là poster dọc, poster_url là banner ngang
             val rawThumb = fixImageUrl(extractString(block, "thumb_url"))
-            val verticalPoster = rawPoster ?: rawThumb
+            val rawPoster = fixImageUrl(extractString(block, "poster_url"))
+            val verticalPoster = rawThumb ?: rawPoster
 
             val qualityText = extractString(block, "quality")
             val langText = extractString(block, "lang") ?: ""
@@ -69,14 +69,14 @@ object KKPhimUtils {
 
             if (typeStr == "single") {
                 results.add(
-                    newMovieSearchResponse(title, "$mainUrl/phim/$slug", TvType.Movie) {
+                    newMovieSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.Movie) {
                         this.posterUrl = verticalPoster
                         this.quality = parsedQuality
                     }
                 )
             } else {
                 results.add(
-                    newAnimeSearchResponse(title, "$mainUrl/phim/$slug", TvType.TvSeries) {
+                    newAnimeSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.TvSeries) {
                         this.posterUrl = verticalPoster
                         this.quality = parsedQuality
                         if (epNum != null) {

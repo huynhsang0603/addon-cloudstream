@@ -6,7 +6,7 @@ import com.kkphim.KKPhimUtils.extractString
 import com.kkphim.KKPhimUtils.fixImageUrl
 import com.kkphim.KKPhimUtils.parseItemsFromJson
 import java.net.URLEncoder
-import com.lagradost.cloudstream3.LoadResponse.Companion.addTMDbId
+
 class KKPhimProvider : MainAPI() {
     override var mainUrl = "https://phimapi.com"
     override var name = "KKPhim"
@@ -62,9 +62,7 @@ class KKPhimProvider : MainAPI() {
         val year = Regex("\"year\"\\s*:\\s*(\\d{4})").find(movieSection)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val timePerEp = extractString(movieSection, "time") ?: ""
 
-        // Lấy TMDB ID để CloudStream tự động tải ảnh thumbnail riêng biệt cho từng tập
-        val tmdbBlock = Regex("\"tmdb\"\\s*:\\s*\\{([^}]+)\\}").find(movieSection)?.groupValues?.getOrNull(1) ?: ""
-        val tmdbId = extractString(tmdbBlock, "id")
+       
 
         val episodesSection = itemBlock.substringAfter("\"episodes\"", "")
         val serverSplit = episodesSection.split("\"server_name\"")
@@ -148,7 +146,7 @@ class KKPhimProvider : MainAPI() {
                 this.backgroundPosterUrl = horizontalBanner
                 this.year = year
                 this.plot = content
-                addTMDbId(tmdbId)
+                
             }
         } else {
             newTvSeriesLoadResponse(fullTitle, apiUrl, TvType.TvSeries, allEpisodes) {
@@ -157,7 +155,7 @@ class KKPhimProvider : MainAPI() {
                 this.year = year
                 this.plot = content
                 this.seasonNames = seasonNames
-                addTMDbId(tmdbId)
+               
             }
         }
     }

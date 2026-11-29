@@ -1,7 +1,7 @@
-version = 2
+version = 3
 
 cloudstream {
-    description = "Nguồn phim KKPhim tốc độ cao cho TV"
+    description = "Nguồn phim KKPhim  tốc độ cao cho TV"
     authors = listOf("VSMOV")
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime")

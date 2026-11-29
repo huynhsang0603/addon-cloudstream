@@ -22,6 +22,14 @@ allprojects {
         maven("https://jitpack.io")
     }
 }
+buildscript {
+    repositories {
+        maven("https://googleapis.com")
+        google()
+        mavenCentral()
+        maven("https://jitpack.io")
+    }
+
 
 fun Project.cloudstream(configuration: CloudstreamExtension.() -> Unit) = extensions.getByName<CloudstreamExtension>("cloudstream").configuration()
 

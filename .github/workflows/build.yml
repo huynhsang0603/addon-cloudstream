@@ -32,8 +32,15 @@ jobs:
       - name: Build plugins
         run: gradle make makePluginsJson
 
+      - name: Prepare deploy folder
+        run: |
+          mkdir -p deploy_output
+          find . -name "*.cs3" -exec cp {} deploy_output/ \;
+          find . -name "plugins.json" -exec cp {} deploy_output/ \;
+          ls -la deploy_output/
+
       - name: Deploy to builds branch
         uses: JamesIves/github-pages-deploy-action@v4
         with:
           branch: builds
-          folder: build/plugins
+          folder: deploy_output

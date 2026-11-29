@@ -17,7 +17,7 @@ class KKPhimProvider : MainAPI() {
     override val mainPage = mainPageOf(
         "$mainUrl/danh-sach/phim-moi-cap-nhat" to "Phim Mới Cập Nhật",
         "$mainUrl/v1/api/danh-sach/phim-bo" to "Phim Bộ Mới",
-        "$mainUrl/v1/api/danh-sach/phim-le" to "Phim Lẻ Mới",
+        "$mainUrl/v1/api/the-loai/co-trang" to "Phim Cổ Trang Mới",
         "$mainUrl/v1/api/danh-sach/hoat-hinh" to "Phim Hoạt Hình",
      
         "$mainUrl/v1/api/danh-sach/phim-vietsub" to "Phim Vietsub",

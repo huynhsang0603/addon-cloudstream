@@ -43,7 +43,7 @@ jobs:
             "description": "Kho tiện ích xem phim chất lượng cao cho TV",
             "manifestVersion": 1,
             "pluginLists": [
-              "https://githubusercontent.com"
+              "https://raw.githubusercontent.com/huynhsang0603/addon-cloudstream/refs/heads/builds/plugins.json"
             ]
           }
           EOF

@@ -6,7 +6,7 @@ import com.kkphim.KKPhimUtils.extractString
 import com.kkphim.KKPhimUtils.fixImageUrl
 import com.kkphim.KKPhimUtils.parseItemsFromJson
 import java.net.URLEncoder
-
+import com.lagradost.cloudstream3.LoadResponse.Companion.addTMDbId
 class KKPhimProvider : MainAPI() {
     override var mainUrl = "https://phimapi.com"
     override var name = "KKPhim"

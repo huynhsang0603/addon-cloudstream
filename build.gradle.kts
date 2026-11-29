@@ -9,9 +9,9 @@ buildscript {
     }
 
     dependencies {
-        classpath("com.android.tools.build:gradle:8.5.2")
-        // Dùng mã commit chính xác của recloudstream/gradle trên JitPack
-        classpath("com.github.recloudstream:gradle:32895aedb6")
+        classpath("com.android.tools.build:gradle:8.7.3")
+        // Dùng master-SNAPSHOT hoặc -32895aedb6-1 khớp chính xác metadata JitPack
+        classpath("com.github.recloudstream:gradle:master-SNAPSHOT")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.0")
     }
 }
@@ -63,8 +63,7 @@ subprojects {
 
     dependencies {
         val implementation by configurations
-        // Dùng pre-release hoặc master-SNAPSHOT cho thư viện cloudstream chính
-        implementation("com.github.recloudstream:cloudstream:pre-release")
+        implementation("com.github.recloudstream:cloudstream:master-SNAPSHOT")
         implementation(kotlin("stdlib"))
         implementation("com.github.Blatzar:NiceHttp:0.4.11")
         implementation("org.jsoup:jsoup:1.18.3")

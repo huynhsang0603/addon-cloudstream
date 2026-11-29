@@ -1,4 +1,4 @@
-version = 3
+version = 4
 
 cloudstream {
     description = "Nguồn phim KKPhim  tốc độ cao cho TV"

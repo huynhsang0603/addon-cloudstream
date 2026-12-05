@@ -84,7 +84,8 @@ for (sMatch in serverRegex.findAll(episodesSection)) {
 
     val serverDataPart = sMatch.groupValues.getOrNull(2) ?: ""
 
-    for (epMatch in epRegex.findAll(serverDataPart)) {
+    // Đã sửa: dùng đúng biến epObjectRegex thay vì epRegex
+    for (epMatch in epObjectRegex.findAll(serverDataPart)) {
         val epObj = epMatch.groupValues.getOrNull(1) ?: continue
         val epName = decodeJsonString(extractString(epObj, "name") ?: "")
         if (epName.isBlank()) continue
@@ -102,18 +103,23 @@ for (sMatch in serverRegex.findAll(episodesSection)) {
         }
     }
 }
-        
-       // 3. Hàm chuyển đổi từng Map sang List<Episode> giữ nguyên ảnh từng tập (posterUrl)
+
+// 3. Hàm chuyển đổi từng Map sang List<Episode> giữ nguyên ảnh từng tập (posterUrl)
 fun buildEpisodesFromMap(
     map: LinkedHashMap<String, MutableList<EpData>>,
     seasonNum: Int
 ): List<Episode> {
     return map.entries.mapIndexed { index, (epName, epDataList) ->
         val epNumber = Regex("\\d+").find(epName)?.value?.toIntOrNull() ?: (index + 1)
-        // Lấy ảnh đại diện riêng của tập từ server đầu tiên có ảnh (nếu có)
-        val thumbUrl = epDataList.firstOrNull { it.thumb.isNotBlank() }?.thumb
+        
+        // Đã sửa: dùng đúng thuộc tính epThumb (kiểu String?) của EpData
+        val thumbUrl = epDataList.firstOrNull { !it.epThumb.isNullOrBlank() }?.epThumb
+            ?: horizontalBanner
 
-        newEpisode(epDataList.toJson()) {
+        // Đã sửa: đóng gói chuỗi theo chuẩn "server|m3u8|embed;;..." để hàm loadLinks phía dưới đọc được
+        val encodedData = epDataList.joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
+
+        newEpisode(encodedData) {
             this.name = if (epName.all { it.isDigit() }) "Tập $epName" else epName
             this.season = seasonNum
             this.episode = epNumber
@@ -143,22 +149,26 @@ if (longTiengMap.isNotEmpty()) {
     seasonNames.add(SeasonData(3, "Lồng Tiếng"))
 }
 
-// 5. Trả về đúng biến title và url của VSMOV
+// 5. Trả về đúng biến title, url, verticalPoster, content, type của VSMOV
+val isMovie = type == "single" || type == "movie"
+
 return if (isMovie && allEpisodes.size == 1) {
     newMovieLoadResponse(title, url, TvType.Movie, allEpisodes.first().data) {
-        this.posterUrl = poster
+        this.posterUrl = verticalPoster
+        this.backgroundPosterUrl = horizontalBanner
         this.year = year
-        this.plot = description
+        this.plot = content
     }
 } else {
     newTvSeriesLoadResponse(title, url, TvType.TvSeries, allEpisodes) {
-        this.posterUrl = poster
+        this.posterUrl = verticalPoster
+        this.backgroundPosterUrl = horizontalBanner
         this.year = year
-        this.plot = description
+        this.plot = content
         this.seasonNames = seasonNames
     }
 }
-       
+} // <-- Dấu ngoặc nhọn đóng hàm override suspend fun load(url: String)
 
     override suspend fun loadLinks(
         data: String,

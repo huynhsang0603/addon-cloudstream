@@ -70,7 +70,8 @@ class KKPhimProvider : MainAPI() {
         val dubEpMap = LinkedHashMap<String, MutableList<EpData>>()
 
         for (sMatch in serverRegex.findAll(episodesSection)) {
-            val rawServerName = decodeJsonString(sMatch.groupValues.getOrNull(1) ?: "")
+            val rawServerName = sMatch.groupValues.getOrNull(1) ?: ""
+
             val serverDataBlock = sMatch.groupValues.getOrNull(2) ?: ""
             val lowerServer = rawServerName.lowercase()
 

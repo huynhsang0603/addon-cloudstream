@@ -123,7 +123,7 @@ object KKPhimExtractor {
         }
     }
 
-    private suspend fun emitLink(
+      private suspend fun emitLink(
         sourceName: String,
         serverName: String,
         url: String,
@@ -131,7 +131,7 @@ object KKPhimExtractor {
         callback: (ExtractorLink) -> Unit
     ) {
         val isM3u8 = url.contains(".m3u8", ignoreCase = true) || !url.contains(".mp4", ignoreCase = true)
-        val cdnHost = Regex("https?://[^/]+").find(url)?.value ?: referer
+        val validReferer = "https://phimapi.com"
 
         callback.invoke(
             newExtractorLink(
@@ -140,15 +140,16 @@ object KKPhimExtractor {
                 url = url,
                 type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
             ) {
-                this.referer = ""
+                this.referer = validReferer
                 this.headers = mapOf(
                     "User-Agent" to USER_AGENT,
                     "Accept" to "*/*",
-                    "Connection" to "keep-alive",
-                    "Origin" to cdnHost
+                    "Origin" to "https://phimapi.com",
+                    "Referer" to validReferer
                 )
                 this.quality = Qualities.P1080.value
             }
         )
     }
 }
+

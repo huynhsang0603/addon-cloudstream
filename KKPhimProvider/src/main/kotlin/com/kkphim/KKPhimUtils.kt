@@ -14,10 +14,10 @@ object KKPhimUtils {
 
     
 
-        fun extractString(block: String, key: String): String? {
-        val regex = Regex("\"$key\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
-        return regex.find(block)?.groupValues?.get(1)
-    }
+    fun extractString(block: String, key: String): String? {
+    val regex = Regex("\"$key\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+    return regex.find(block)?.groupValues?.get(1)?.replace("\\/", "/")
+}
 
 
     private fun parseQuality(qualityStr: String?): SearchQuality? {

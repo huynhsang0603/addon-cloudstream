@@ -17,11 +17,11 @@ class KKPhimProvider : MainAPI() {
     override val mainPage = mainPageOf(
         "$mainUrl/v1/api/home/" to "Phim Mới Cập Nhật",
       
-        "$mainUrl/api/the-loai/co-trang?limit=30&year=2026&country=trung-quoc&type=series&status=completed" to "Cổ Trang Trung Quốc (2026)",
-        "$mainUrl/api/the-loai/hoat-hinh?limit=30&year=2026&type=series&status=completed" to "Phim Hoạt Hình (2026)",
-        "$mainUrl/api/quoc-gia/trung-quoc?limit=30&year=2026&country=trung-quoc&type=series&status=completed" to "Phim Bộ Trung Quốc (2026)",
-        "$mainUrl/api/quoc-gia/hong-kong?limit=30&year=2026&country=hong-kong&type=series&status=completed" to "Phim Bộ Hồng Kông (2026)",
-        "$mainUrl/api/quoc-gia/nhat-ban?limit=20&year=2026&type=series&status=completed" to "Phim Bộ Nhật Bản (2026)"
+        "$mainUrl/v1/api/the-loai/co-trang?limit=30&year=2026&country=trung-quoc&type=series&status=completed" to "Cổ Trang Trung Quốc (2026)",
+        "$mainUrl/v1/api/the-loai/hoat-hinh?limit=30&year=2026&type=series&status=completed" to "Phim Hoạt Hình (2026)",
+        "$mainUrl/v1/api/quoc-gia/trung-quoc?limit=30&year=2026&country=trung-quoc&type=series&status=completed" to "Phim Bộ Trung Quốc (2026)",
+        "$mainUrl/v1/api/quoc-gia/hong-kong?limit=30&year=2026&country=hong-kong&type=series&status=completed" to "Phim Bộ Hồng Kông (2026)",
+        "$mainUrl/v1/api/quoc-gia/nhat-ban?limit=20&year=2026&type=series&status=completed" to "Phim Bộ Nhật Bản (2026)"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -35,7 +35,7 @@ class KKPhimProvider : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        val url = "$mainUrl/api/tim-kiem?keyword=$encodedQuery&limit=20&page=1"
+        val url = "$mainUrl/v1/api/tim-kiem?keyword=$encodedQuery&limit=20&page=1"
         val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
         return parseItemsFromJson(resText)
     }
@@ -144,11 +144,11 @@ class KKPhimProvider : MainAPI() {
 
         for (entry in data.split(";;")) {
             val parts = entry.split("|", limit = 3)
-            val serverName = parts.getOrNull(0) ?: "VSMOV"
+            val serverName = parts.getOrNull(0) ?: "KKPhim"
             val m3u8Url = parts.getOrNull(1) ?: ""
             val embedUrl = parts.getOrNull(2) ?: ""
 
-            val ok = VSMOVExtractor.extractStream(
+            val ok = KKPhimExtractor.extractStream(
                 mainUrl = mainUrl,
                 sourceName = name,
                 embedUrl = embedUrl,

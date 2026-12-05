@@ -1,10 +1,10 @@
 [
     {
         "iconUrl": "https://phimapi.com",
-        "fileHash": "sha256-e616d3120142bf2452fa592aea75f33e60e49e712d7ea1a1f74f2efaddec7957",
+        "fileHash": "sha256-daea3d0fd2a3f87408caf026ce051d691010b7ae1601d54d36dd3553ab9e4eff",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/huynhsang0603/addon-cloudstream",
-        "fileSize": 26866,
+        "fileSize": 27049,
         "status": 1,
         "language": "vi",
         "authors": [

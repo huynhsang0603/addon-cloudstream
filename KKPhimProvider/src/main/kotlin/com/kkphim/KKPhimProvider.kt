@@ -46,9 +46,10 @@ class KKPhimProvider : MainAPI() {
         val movieSection = resText.substringBefore("\"episodes\"")
         val title = extractString(movieSection, "name") ?: return null
 
-        // Lấy riêng 2 trường ảnh: thumb_url (thường là poster dọc) và poster_url (thường là banner ngang)
-        val rawThumb = extractString(movieSection, "thumb_url")?.takeIf { it.startsWith("http") }
-        val rawPoster = extractString(movieSection, "poster_url")?.takeIf { it.startsWith("http") }
+               // Xử lý ảnh, thông tin phim và trích xuất dữ liệu server/tập phim
+        val rawThumb = fixImageUrl(extractString(movieSection, "thumb_url"))
+        val rawPoster = fixImageUrl(extractString(movieSection, "poster_url"))
+        // Tiếp tục xử lý các trường thông tin và vòng lặp qua serverRegex.findAll(episodesSection)...
 
         // Ưu tiên ảnh dọc cho Poster chính, ảnh ngang cho Banner & Thumbnail tập
         val verticalPoster = rawThumb ?: rawPoster

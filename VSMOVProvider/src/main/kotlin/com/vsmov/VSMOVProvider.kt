@@ -64,37 +64,44 @@ class VSMOVProvider : MainAPI() {
         // Lưu thêm ảnh riêng của tập (nếu API từng tập có trường thumb/poster)
         data class EpData(val server: String, val m3u8: String, val embed: String, val epThumb: String?)
         
-        // Tách riêng 3 danh sách độc lập: Vietsub, Thuyết Minh, Lồng Tiếng
-        val vietsubMap = LinkedHashMap<String, MutableList<EpData>>()
-        val thuyetMinhMap = LinkedHashMap<String, MutableList<EpData>>()
-        val longTiengMap = LinkedHashMap<String, MutableList<EpData>>()
+    // 1. Khai báo 3 Map riêng biệt
+val vietsubMap = LinkedHashMap<String, MutableList<EpData>>()
+val thuyetMinhMap = LinkedHashMap<String, MutableList<EpData>>()
+val longTiengMap = LinkedHashMap<String, MutableList<EpData>>()
 
-        for (i in 1 until serverSplit.size) {
-            val block = "\"server_name\"" + serverSplit[i]
-            val rawServerName = extractString(block, "server_name") ?: "Server $i"
-            val lowerServer = rawServerName.lowercase()
+// 2. Giữ nguyên vòng lặp Regex của VSMOV (serverRegex & decodeJsonString)
+for (sMatch in serverRegex.findAll(episodesSection)) {
+    val rawServerName = decodeJsonString(sMatch.groupValues.getOrNull(1) ?: "")
+        .ifBlank { "Server" }
+    val lowerServer = rawServerName.lowercase()
 
-            val targetMap = when {
-                lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") -> longTiengMap
-                lowerServer.contains("thuyết minh") || lowerServer.contains("thuyet minh") -> thuyetMinhMap
-                else -> vietsubMap
-            }
+    // Phân loại vào 3 Map theo điều kiện chuỗi tên server
+    val targetMap = when {
+        lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") -> longTiengMap
+        lowerServer.contains("thuyết minh") || lowerServer.contains("thuyet minh") -> thuyetMinhMap
+        else -> vietsubMap
+    }
 
-            val serverDataPart = block.substringAfter("\"server_data\"", "")
-            val epObjRegex = Regex("\\{([^{}]+)\\}")
+    val serverDataPart = sMatch.groupValues.getOrNull(2) ?: ""
 
-            for (epMatch in epObjRegex.findAll(serverDataPart)) {
-                val epObj = epMatch.groupValues.getOrNull(1) ?: continue
-                val epName = extractString(epObj, "name") ?: continue
-                val m3u8Url = extractString(epObj, "link_m3u8") ?: ""
-                val embedUrl = extractString(epObj, "link_embed") ?: ""
+    for (epMatch in epRegex.findAll(serverDataPart)) {
+        val epObj = epMatch.groupValues.getOrNull(1) ?: continue
+        val epName = decodeJsonString(extractString(epObj, "name") ?: "")
+        if (epName.isBlank()) continue
 
-                if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
-                    targetMap.getOrPut(epName) { mutableListOf() }
-                        .add(EpData(rawServerName, m3u8Url, embedUrl))
-                }
-            }
+        val m3u8Url = decodeJsonString(extractString(epObj, "link_m3u8") ?: "")
+        val embedUrl = decodeJsonString(extractString(epObj, "link_embed") ?: "")
+        val epSpecificThumb = decodeJsonString(
+            extractString(epObj, "thumb_url") ?: extractString(epObj, "poster_url") ?: ""
+        )
+
+        if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
+            // Truyền đủ 4 tham số vào EpData của VSMOV
+            targetMap.getOrPut(epName) { mutableListOf() }
+                .add(EpData(rawServerName, m3u8Url, embedUrl, epSpecificThumb))
         }
+    }
+}
         
         val subEpMap = LinkedHashMap<String, MutableList<EpData>>()
         val dubEpMap = LinkedHashMap<String, MutableList<EpData>>()

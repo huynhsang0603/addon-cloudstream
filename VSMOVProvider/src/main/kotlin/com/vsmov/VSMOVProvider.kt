@@ -103,74 +103,62 @@ for (sMatch in serverRegex.findAll(episodesSection)) {
     }
 }
         
-        val subEpMap = LinkedHashMap<String, MutableList<EpData>>()
-        val dubEpMap = LinkedHashMap<String, MutableList<EpData>>()
+       // 3. Hàm chuyển đổi từng Map sang List<Episode> giữ nguyên ảnh từng tập (posterUrl)
+fun buildEpisodesFromMap(
+    map: LinkedHashMap<String, MutableList<EpData>>,
+    seasonNum: Int
+): List<Episode> {
+    return map.entries.mapIndexed { index, (epName, epDataList) ->
+        val epNumber = Regex("\\d+").find(epName)?.value?.toIntOrNull() ?: (index + 1)
+        // Lấy ảnh đại diện riêng của tập từ server đầu tiên có ảnh (nếu có)
+        val thumbUrl = epDataList.firstOrNull { it.thumb.isNotBlank() }?.thumb
 
-        for (sMatch in serverRegex.findAll(episodesSection)) {
-            val rawServerName = decodeJsonString(sMatch.groupValues.getOrNull(1) ?: "")
-            val serverDataBlock = sMatch.groupValues.getOrNull(2) ?: ""
-            val lowerServer = rawServerName.lowercase()
-
-            val isDub = lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") ||
-                lowerServer.contains("thuyết minh") || lowerServer.contains("thuyet minh") ||
-                lowerServer.contains("dub")
-
-            val targetMap = if (isDub) dubEpMap else subEpMap
-            for (epObjMatch in epObjectRegex.findAll(serverDataBlock)) {
-                val epObj = epObjMatch.groupValues.getOrNull(1) ?: continue
-                val epName = extractString(epObj, "name") ?: continue
-                val m3u8Url = extractString(epObj, "link_m3u8") ?: ""
-                val embedUrl = extractString(epObj, "link_embed") ?: ""
-                val epSpecificThumb = extractString(epObj, "thumb_url")?.takeIf { it.startsWith("http") }
-                    ?: extractString(epObj, "poster_url")?.takeIf { it.startsWith("http") }
-
-                if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
-                    targetMap.getOrPut(epName) { mutableListOf() }
-                        .add(EpData(rawServerName, m3u8Url, embedUrl, epSpecificThumb))
-                }
-            }
-        }
-
-        fun buildEpisodes(map: Map<String, List<EpData>>, tag: String): List<Episode> {
-            return map.map { (epName, items) ->
-                val epNum = epName.filter { it.isDigit() }.toIntOrNull()
-                val baseTitle = if (epNum != null) "Tập $epName" else epName
-                val payload = items.joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
-                val customThumb = items.firstNotNullOfOrNull { it.epThumb }
-
-                newEpisode(payload) {
-                    this.name = "$baseTitle [$tag]"
-                    this.season = 1
-                    this.episode = epNum
-                    // Dùng ảnh riêng của tập nếu có, không thì lấy ảnh banner ngang của phim làm thumbnail tập
-                    this.posterUrl = customThumb ?: horizontalBanner
-                }
-            }
-        }
-
-        val subEpisodes = buildEpisodes(subEpMap, "Vietsub")
-        val dubEpisodes = buildEpisodes(dubEpMap, "Thuyết minh / Lồng tiếng")
-
-        return if (type == "single" && subEpisodes.size <= 1 && dubEpisodes.size <= 1) {
-            val combined = (subEpMap.values.flatten() + dubEpMap.values.flatten())
-                .joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
-            newMovieLoadResponse(title, url, TvType.Movie, combined) {
-                this.posterUrl = verticalPoster
-                this.backgroundPosterUrl = horizontalBanner
-                this.year = year
-                this.plot = content
-            }
-        } else {
-            newAnimeLoadResponse(title, url, TvType.TvSeries) {
-                this.posterUrl = verticalPoster
-                this.backgroundPosterUrl = horizontalBanner
-                this.year = year
-                this.plot = content
-                if (subEpisodes.isNotEmpty()) addEpisodes(DubStatus.Subbed, subEpisodes)
-                if (dubEpisodes.isNotEmpty()) addEpisodes(DubStatus.Dubbed, dubEpisodes)
+        newEpisode(epDataList.toJson()) {
+            this.name = if (epName.all { it.isDigit() }) "Tập $epName" else epName
+            this.season = seasonNum
+            this.episode = epNumber
+            if (!thumbUrl.isNullOrBlank()) {
+                this.posterUrl = thumbUrl
             }
         }
     }
+}
+
+// 4. Gom danh sách Episode từ 3 Map và tạo SeasonData tương ứng
+val allEpisodes = mutableListOf<Episode>()
+val seasonNames = mutableListOf<SeasonData>()
+
+if (vietsubMap.isNotEmpty()) {
+    allEpisodes.addAll(buildEpisodesFromMap(vietsubMap, 1))
+    seasonNames.add(SeasonData(1, "Vietsub"))
+}
+
+if (thuyetMinhMap.isNotEmpty()) {
+    allEpisodes.addAll(buildEpisodesFromMap(thuyetMinhMap, 2))
+    seasonNames.add(SeasonData(2, "Thuyết Minh"))
+}
+
+if (longTiengMap.isNotEmpty()) {
+    allEpisodes.addAll(buildEpisodesFromMap(longTiengMap, 3))
+    seasonNames.add(SeasonData(3, "Lồng Tiếng"))
+}
+
+// 5. Trả về đúng biến title và url của VSMOV
+return if (isMovie && allEpisodes.size == 1) {
+    newMovieLoadResponse(title, url, TvType.Movie, allEpisodes.first().data) {
+        this.posterUrl = poster
+        this.year = year
+        this.plot = description
+    }
+} else {
+    newTvSeriesLoadResponse(title, url, TvType.TvSeries, allEpisodes) {
+        this.posterUrl = poster
+        this.year = year
+        this.plot = description
+        this.seasonNames = seasonNames
+    }
+}
+       
 
     override suspend fun loadLinks(
         data: String,

@@ -12,19 +12,7 @@ object KKPhimUtils {
         return "$IMG_CDN/$cleanPath"
     }
 
-    fun decodeJsonString(raw: String): String {
-        val unescaped = raw
-            .replace("\\/", "/")
-            .replace("\\\"", "\"")
-            .replace("\\r\\n", " ")
-            .replace("\\n", " ")
-            .replace("\\r", " ")
-            .trim()
-        val regex = Regex("\\\\u([0-9a-fA-F]{4})")
-        return regex.replace(unescaped) { match ->
-            match.groupValues[1].toInt(16).toChar().toString()
-        }
-    }
+    
 
     fun extractString(block: String, key: String): String? {
         val regex = Regex("\"$key\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")

@@ -14,11 +14,11 @@ object KKPhimUtils {
 
     
 
-    fun extractString(block: String, key: String): String? {
+        fun extractString(block: String, key: String): String? {
         val regex = Regex("\"$key\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
-        val match = regex.find(block)?.groupValues?.get(1) ?: return null
-        return decodeJsonString(match)
+        return regex.find(block)?.groupValues?.get(1)
     }
+
 
     private fun parseQuality(qualityStr: String?): SearchQuality? {
         val q = qualityStr?.uppercase() ?: return null

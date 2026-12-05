@@ -7,9 +7,9 @@ import com.kkphim.KKPhimUtils.fixImageUrl
 import com.kkphim.KKPhimUtils.parseItemsFromJson
 import java.net.URLEncoder
 
-class VSMOVProvider : MainAPI() {
-    override var mainUrl = "https://vsmov.com"
-    override var name = "VSMOV"
+class KKPhimProvider : MainAPI() {
+    override var mainUrl = "https://phimapi.com"
+    override var name = "KKPhim"
     override val hasMainPage = true
     override var lang = "vi"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime)

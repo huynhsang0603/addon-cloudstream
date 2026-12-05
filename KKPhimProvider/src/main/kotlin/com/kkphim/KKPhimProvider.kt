@@ -18,11 +18,11 @@ class KKPhimProvider : MainAPI() {
     override val hasMainPage = true
     override var lang = "vi"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime)
-
+    private val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
     override val mainPage = mainPageOf(
         "$mainUrl/v1/api/home/" to "Phim Mới Cập Nhật",
       
-        "$mainUrl/v1/api/the-loai/co-trang?limit=30&year=2026&country=trung-quoc&type=series&status=completed" to "Cổ Trang Trung Quốc (2026)",
+        "$mainUrl/v1/api/the-loai/co-trang?limit=30&year=$currentYear&country=trung-quoc&type=series&status=completed" to "Cổ Trang Trung Quốc ($currentYear)",
         "$mainUrl/v1/api/the-loai/hoat-hinh?limit=30&year=2026&type=series&status=completed" to "Phim Hoạt Hình (2026)",
         "$mainUrl/v1/api/quoc-gia/trung-quoc?limit=30&year=2026&country=trung-quoc&type=series&status=completed" to "Phim Bộ Trung Quốc (2026)",
         "$mainUrl/v1/api/quoc-gia/hong-kong?limit=30&year=2026&country=hong-kong&type=series&status=completed" to "Phim Bộ Hồng Kông (2026)",

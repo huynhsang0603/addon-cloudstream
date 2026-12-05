@@ -27,9 +27,9 @@ class KKPhimProvider : MainAPI() {
         "$mainUrl/v1/api/quoc-gia/nhat-ban?limit=20&year=2026&type=series&status=completed" to "Phim Bộ Nhật Bản (2026)"
     )
 
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+   override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val separator = if (request.data.contains("?")) "&" else "?"
-        val url = "${request.data}${separator}page=$page"
+        val url = "${request.data}${separator}page=$page&limit=20"
         val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
         val list = parseItemsFromJson(resText)
 
@@ -38,110 +38,129 @@ class KKPhimProvider : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        val url = "$mainUrl/v1/api/tim-kiem?keyword=$encodedQuery&limit=20&page=1"
+        val url = "$mainUrl/v1/api/tim-kiem?keyword=$encodedQuery&limit=20"
         val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
         return parseItemsFromJson(resText)
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
-        val movieSection = resText.substringBefore("\"episodes\"")
-        val title = extractString(movieSection, "name") ?: return null
+        val apiUrl = if (url.contains("/v1/api/")) url else url.replace("$mainUrl/phim/", "$mainUrl/v1/api/phim/")
+        val resText = app.get(apiUrl, headers = mapOf("Accept" to "application/json")).text
 
-               // Xử lý ảnh, thông tin phim và trích xuất dữ liệu server/tập phim
+        val itemBlock = resText.substringAfter("\"item\":", resText)
+        val movieSection = itemBlock.substringBefore("\"episodes\"")
+
+        val title = extractString(movieSection, "name") ?: return null
+        val originName = extractString(movieSection, "origin_name")
+        val fullTitle = if (!originName.isNullOrBlank() && originName != title) "$title - $originName" else title
+
         val rawThumb = fixImageUrl(extractString(movieSection, "thumb_url"))
         val rawPoster = fixImageUrl(extractString(movieSection, "poster_url"))
-        // Tiếp tục xử lý các trường thông tin và vòng lặp qua serverRegex.findAll(episodesSection)...
-
-        // Ưu tiên ảnh dọc cho Poster chính, ảnh ngang cho Banner & Thumbnail tập
         val verticalPoster = rawThumb ?: rawPoster
         val horizontalBanner = rawPoster ?: rawThumb
 
-        val content = extractString(movieSection, "content")?.replace(Regex("<[^>]*>"), "") // Xóa thẻ HTML thừa nếu có
+        val content = extractString(movieSection, "content")?.replace(Regex("<[^>]*>"), "")?.trim()
         val type = extractString(movieSection, "type")
         val year = Regex("\"year\"\\s*:\\s*(\\d{4})").find(movieSection)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val timePerEp = extractString(movieSection, "time") ?: ""
 
-        val episodesSection = resText.substringAfter("\"episodes\"", "")
-        val serverRegex = Regex("\"server_name\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"\\s*,\\s*\"server_data\"\\s*:\\s*\\[(.*?)\\]")
-        val epObjectRegex = Regex("\\{([^{}]+)\\}")
+       
 
-        // Lưu thêm ảnh riêng của tập (nếu API từng tập có trường thumb/poster)
-        data class EpData(val server: String, val m3u8: String, val embed: String, val epThumb: String?)
-        val subEpMap = LinkedHashMap<String, MutableList<EpData>>()
-        val dubEpMap = LinkedHashMap<String, MutableList<EpData>>()
+        val episodesSection = itemBlock.substringAfter("\"episodes\"", "")
+        val serverSplit = episodesSection.split("\"server_name\"")
 
-        val episodesArray = JSONObject(resText).optJSONArray("episodes")
-        if (episodesArray != null) {
-            for (i in 0 until episodesArray.length()) {
-                val serverObj = episodesArray.optJSONObject(i) ?: continue
-                val rawServerName = serverObj.optString("server_name", "")
-                val lowerServer = rawServerName.lowercase()
+        data class EpData(val server: String, val m3u8: String, val embed: String)
 
-                val isDub = lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") ||
-                    lowerServer.contains("thuyết minh") || lowerServer.contains("thuyet minh") ||
-                    lowerServer.contains("dub")
+        // Tách riêng 3 danh sách độc lập: Vietsub, Thuyết Minh, Lồng Tiếng
+        val vietsubMap = LinkedHashMap<String, MutableList<EpData>>()
+        val thuyetMinhMap = LinkedHashMap<String, MutableList<EpData>>()
+        val longTiengMap = LinkedHashMap<String, MutableList<EpData>>()
 
-                val targetMap = if (isDub) dubEpMap else subEpMap
-                val serverData = serverObj.optJSONArray("server_data") ?: continue
+        for (i in 1 until serverSplit.size) {
+            val block = "\"server_name\"" + serverSplit[i]
+            val rawServerName = extractString(block, "server_name") ?: "Server $i"
+            val lowerServer = rawServerName.lowercase()
 
-                for (j in 0 until serverData.length()) {
-                    val epObj = serverData.optJSONObject(j) ?: continue
-                    val epName = epObj.optString("name").takeIf { it.isNotBlank() } ?: continue
-                    val m3u8Url = epObj.optString("link_m3u8", "")
-                    val embedUrl = epObj.optString("link_embed", "")
-                    val epSpecificThumb = fixImageUrl(epObj.optString("thumb_url"))
-                        ?: fixImageUrl(epObj.optString("poster_url"))
+            val targetMap = when {
+                lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") -> longTiengMap
+                lowerServer.contains("thuyết minh") || lowerServer.contains("thuyet minh") -> thuyetMinhMap
+                else -> vietsubMap
+            }
 
-                    if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
-                        targetMap.getOrPut(epName) { mutableListOf() }
-                            .add(EpData(rawServerName, m3u8Url, embedUrl, epSpecificThumb))
-                    }
+            val serverDataPart = block.substringAfter("\"server_data\"", "")
+            val epObjRegex = Regex("\\{([^{}]+)\\}")
+
+            for (epMatch in epObjRegex.findAll(serverDataPart)) {
+                val epObj = epMatch.groupValues.getOrNull(1) ?: continue
+                val epName = extractString(epObj, "name") ?: continue
+                val m3u8Url = extractString(epObj, "link_m3u8") ?: ""
+                val embedUrl = extractString(epObj, "link_embed") ?: ""
+
+                if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
+                    targetMap.getOrPut(epName) { mutableListOf() }
+                        .add(EpData(rawServerName, m3u8Url, embedUrl))
                 }
             }
         }
 
-
-        fun buildEpisodes(map: Map<String, List<EpData>>, tag: String): List<Episode> {
+        // Hàm tạo danh sách tập gọn gàng: không mô tả rườm rà, giữ ảnh riêng từng tập
+        fun buildEpisodes(map: Map<String, List<EpData>>, seasonNum: Int, tag: String): List<Episode> {
             return map.map { (epName, items) ->
                 val epNum = epName.filter { it.isDigit() }.toIntOrNull()
-                val baseTitle = if (epNum != null) "Tập $epName" else epName
+                val displayEpTitle = if (epNum != null) "Tập $epNum ($tag)" else "$epName ($tag)"
                 val payload = items.joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
-                val customThumb = items.firstNotNullOfOrNull { it.epThumb }
 
                 newEpisode(payload) {
-                    this.name = "$baseTitle [$tag]"
-                    this.season = 1
+                    this.name = displayEpTitle
+                    this.season = seasonNum
                     this.episode = epNum
-                    // Dùng ảnh riêng của tập nếu có, không thì lấy ảnh banner ngang của phim làm thumbnail tập
-                    this.posterUrl = customThumb ?: horizontalBanner
+                    // Ảnh nền ngang dự phòng (CloudStream sẽ tự đè ảnh riêng từng tập từ TMDB nếu có)
+                    this.posterUrl = horizontalBanner
                 }
             }
         }
 
-        val subEpisodes = buildEpisodes(subEpMap, "Vietsub")
-        val dubEpisodes = buildEpisodes(dubEpMap, "Thuyết minh / Lồng tiếng")
+        val allEpisodes = ArrayList<Episode>()
+        val seasonNames = ArrayList<SeasonData>()
+        var currentSeason = 1
 
-        return if (type == "single" && subEpisodes.size <= 1 && dubEpisodes.size <= 1) {
-            val combined = (subEpMap.values.flatten() + dubEpMap.values.flatten())
+        if (vietsubMap.isNotEmpty()) {
+            allEpisodes.addAll(buildEpisodes(vietsubMap, currentSeason, "Vietsub"))
+            seasonNames.add(SeasonData(currentSeason, "Vietsub"))
+            currentSeason++
+        }
+        if (thuyetMinhMap.isNotEmpty()) {
+            allEpisodes.addAll(buildEpisodes(thuyetMinhMap, currentSeason, "Thuyết Minh"))
+            seasonNames.add(SeasonData(currentSeason, "Thuyết Minh"))
+            currentSeason++
+        }
+        if (longTiengMap.isNotEmpty()) {
+            allEpisodes.addAll(buildEpisodes(longTiengMap, currentSeason, "Lồng Tiếng"))
+            seasonNames.add(SeasonData(currentSeason, "Lồng Tiếng"))
+            currentSeason++
+        }
+
+        return if (type == "single" && allEpisodes.size <= 3 && vietsubMap.size <= 1 && thuyetMinhMap.size <= 1 && longTiengMap.size <= 1) {
+            val combined = (vietsubMap.values.flatten() + thuyetMinhMap.values.flatten() + longTiengMap.values.flatten())
                 .joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
-            newMovieLoadResponse(title, url, TvType.Movie, combined) {
+            newMovieLoadResponse(fullTitle, apiUrl, TvType.Movie, combined) {
                 this.posterUrl = verticalPoster
                 this.backgroundPosterUrl = horizontalBanner
                 this.year = year
                 this.plot = content
+                
             }
         } else {
-            newAnimeLoadResponse(title, url, TvType.TvSeries) {
+            newTvSeriesLoadResponse(fullTitle, apiUrl, TvType.TvSeries, allEpisodes) {
                 this.posterUrl = verticalPoster
                 this.backgroundPosterUrl = horizontalBanner
                 this.year = year
                 this.plot = content
-                if (subEpisodes.isNotEmpty()) addEpisodes(DubStatus.Subbed, subEpisodes)
-                if (dubEpisodes.isNotEmpty()) addEpisodes(DubStatus.Dubbed, dubEpisodes)
+                this.seasonNames = seasonNames
+               
             }
         }
     }
-
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,

@@ -65,35 +65,39 @@ class KKPhimProvider : MainAPI() {
 
         // Lưu thêm ảnh riêng của tập (nếu API từng tập có trường thumb/poster)
         data class EpData(val server: String, val m3u8: String, val embed: String, val epThumb: String?)
-
         val subEpMap = LinkedHashMap<String, MutableList<EpData>>()
         val dubEpMap = LinkedHashMap<String, MutableList<EpData>>()
 
-        for (sMatch in serverRegex.findAll(episodesSection)) {
-            val rawServerName = sMatch.groupValues.getOrNull(1) ?: ""
+        val episodesArray = JSONObject(resText).optJSONArray("episodes")
+        if (episodesArray != null) {
+            for (i in 0 until episodesArray.length()) {
+                val serverObj = episodesArray.optJSONObject(i) ?: continue
+                val rawServerName = serverObj.optString("server_name", "")
+                val lowerServer = rawServerName.lowercase()
 
-            val serverDataBlock = sMatch.groupValues.getOrNull(2) ?: ""
-            val lowerServer = rawServerName.lowercase()
+                val isDub = lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") ||
+                    lowerServer.contains("thuyết minh") || lowerServer.contains("thuyet minh") ||
+                    lowerServer.contains("dub")
 
-            val isDub = lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") ||
-                lowerServer.contains("thuyết minh") || lowerServer.contains("thuyet minh") ||
-                lowerServer.contains("dub")
+                val targetMap = if (isDub) dubEpMap else subEpMap
+                val serverData = serverObj.optJSONArray("server_data") ?: continue
 
-            val targetMap = if (isDub) dubEpMap else subEpMap
-            for (epObjMatch in epObjectRegex.findAll(serverDataBlock)) {
-                val epObj = epObjMatch.groupValues.getOrNull(1) ?: continue
-                val epName = extractString(epObj, "name") ?: continue
-                val m3u8Url = extractString(epObj, "link_m3u8") ?: ""
-                val embedUrl = extractString(epObj, "link_embed") ?: ""
-                val epSpecificThumb = extractString(epObj, "thumb_url")?.takeIf { it.startsWith("http") }
-                    ?: extractString(epObj, "poster_url")?.takeIf { it.startsWith("http") }
+                for (j in 0 until serverData.length()) {
+                    val epObj = serverData.optJSONObject(j) ?: continue
+                    val epName = epObj.optString("name").takeIf { it.isNotBlank() } ?: continue
+                    val m3u8Url = epObj.optString("link_m3u8", "")
+                    val embedUrl = epObj.optString("link_embed", "")
+                    val epSpecificThumb = fixImageUrl(epObj.optString("thumb_url"))
+                        ?: fixImageUrl(epObj.optString("poster_url"))
 
-                if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
-                    targetMap.getOrPut(epName) { mutableListOf() }
-                        .add(EpData(rawServerName, m3u8Url, embedUrl, epSpecificThumb))
+                    if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
+                        targetMap.getOrPut(epName) { mutableListOf() }
+                            .add(EpData(rawServerName, m3u8Url, embedUrl, epSpecificThumb))
+                    }
                 }
             }
         }
+
 
         fun buildEpisodes(map: Map<String, List<EpData>>, tag: String): List<Episode> {
             return map.map { (epName, items) ->

@@ -26,7 +26,7 @@ class KKPhimProvider : MainAPI() {
         "$mainUrl/v1/api/the-loai/hoat-hinh?limit=30&year=2026&type=series&status=completed" to "Phim Hoạt Hình (2026)",
         "$mainUrl/v1/api/quoc-gia/trung-quoc?limit=30&year=2026&country=trung-quoc&type=series&status=completed" to "Phim Bộ Trung Quốc (2026)",
         "$mainUrl/v1/api/quoc-gia/hong-kong?limit=30&year=2026&country=hong-kong&type=series&status=completed" to "Phim Bộ Hồng Kông (2026)",
-        "$mainUrl/v1/api/quoc-gia/nhat-ban?limit=20&year=2026&type=series&status=completed" to "Phim Bộ Nhật Bản (2026)"
+        "$mainUrl/v1/api/the-loai/chinh-kich?limit=20&year=2026&country=trung-quoctype=series&status=completed" to "Phim Bộ Chính Kịch (2026)"
     )
 
    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {

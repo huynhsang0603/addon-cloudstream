@@ -21,7 +21,7 @@ class VSMOVProvider : MainAPI() {
         "$mainUrl/api/the-loai/hoat-hinh?limit=20&year=2026&type=series&status=completed" to "Phim Hoạt Hình (2026)",
         "$mainUrl/api/quoc-gia/trung-quoc?limit=20&year=2026&country=trung-quoc&type=series&status=completed" to "Phim Bộ Trung Quốc (2026)",
         "$mainUrl/api/quoc-gia/hong-kong?limit=20&year=2026&country=hong-kong&type=series&status=completed" to "Phim Bộ Hồng Kông (2026)",
-        "$mainUrl/api/the-loai/tien-hiep?limit=20&year=2026&country=trung-quoc&type=series&status=completed" to "Phim Tiên Hiệp (2026)"
+        "$mainUrl/api/the-loai/kiem-hiep?limit=20&year=2026&country=trung-quoc&type=series&status=completed" to "Phim Kiếm Hiệp (2026)"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {

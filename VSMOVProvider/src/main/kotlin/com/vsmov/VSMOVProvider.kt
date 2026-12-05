@@ -9,6 +9,7 @@ import java.net.URLEncoder
 
 class VSMOVProvider : MainAPI() {
     override var mainUrl = "https://vsmov.com"
+    private val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
     override var name = "VSMOV"
     override val hasMainPage = true
     override var lang = "vi"
@@ -17,10 +18,10 @@ class VSMOVProvider : MainAPI() {
     override val mainPage = mainPageOf(
         "$mainUrl/api/danh-sach/phim-moi-cap-nhat" to "Phim Mới Cập Nhật",
         "$mainUrl/api/danh-sach/subteam" to "Phim Subteam",
-        "$mainUrl/api/the-loai/co-trang?limit=20&year=2026&country=trung-quoc&type=series&status=completed" to "Cổ Trang Trung Quốc (2026)",
+        "$mainUrl/api/the-loai/co-trang?limit=20&year=$currentYear&country=trung-quoc&type=series&status=completed" to "Cổ Trang Trung Quốc ($currentYear)",
         "$mainUrl/api/the-loai/tien-hiep?limit=20&country=trung-quoc" to "Phim Tiên Hiệp",
-        "$mainUrl/api/quoc-gia/trung-quoc?limit=20&year=2026&country=trung-quoc&type=series&status=completed" to "Phim Bộ Trung Quốc (2026)",
-        "$mainUrl/api/quoc-gia/hong-kong?limit=20&year=2026&country=hong-kong&type=series&status=completed" to "Phim Bộ Hồng Kông (2026)",
+        "$mainUrl/api/quoc-gia/trung-quoc?limit=20&year=$currentYear&country=trung-quoc&type=series&status=completed" to "Phim Bộ Trung Quốc ($currentYear)",
+        "$mainUrl/api/quoc-gia/hong-kong?limit=20&year=$currentYear&country=hong-kong&type=series&status=completed" to "Phim Bộ Hồng Kông ($currentYear)",
         "$mainUrl/api/the-loai/kiem-hiep?limit=20&country=trung-quoc" to "Phim Kiếm Hiệp"
     )
 

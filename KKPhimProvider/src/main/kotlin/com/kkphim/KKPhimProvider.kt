@@ -23,10 +23,10 @@ class KKPhimProvider : MainAPI() {
         "$mainUrl/v1/api/home/" to "Phim Mới Cập Nhật",
       
         "$mainUrl/v1/api/the-loai/co-trang?limit=30&year=$currentYear&country=trung-quoc&type=series&status=completed" to "Cổ Trang Trung Quốc ($currentYear)",
-        "$mainUrl/v1/api/the-loai/hoat-hinh?limit=30&year=2026&type=series&status=completed" to "Phim Hoạt Hình (2026)",
-        "$mainUrl/v1/api/quoc-gia/trung-quoc?limit=30&year=2026&country=trung-quoc&type=series&status=completed" to "Phim Bộ Trung Quốc (2026)",
-        "$mainUrl/v1/api/quoc-gia/hong-kong?limit=30&year=2026&country=hong-kong&type=series&status=completed" to "Phim Bộ Hồng Kông (2026)",
-        "$mainUrl/v1/api/the-loai/vo-thuat?limit=20&country=trung-quoc" to "Phim Bộ Võ Thuật"
+        "$mainUrl/v1/api/the-loai/hoat-hinh?limit=30&year=$currentYear&type=series&status=completed" to "Phim Hoạt Hình",
+        "$mainUrl/v1/api/quoc-gia/trung-quoc?limit=30&year=$currentYear&country=trung-quoc&type=series&status=completed" to "Phim Bộ Trung Quốc ($currentYear)",
+        "$mainUrl/v1/api/quoc-gia/hong-kong?limit=30&year=$currentYear&country=hong-kong&type=series&status=completed" to "Phim Bộ Hồng Kông ($currentYear)",
+        "$mainUrl/v1/api/the-loai/vo-thuat?limit=30&country=trung-quoc" to "Phim Bộ Võ Thuật"
     )
 
    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {

@@ -60,16 +60,15 @@ object KKPhimUtils {
             val rawPoster = fixImageUrl(extractString(block, "poster_url"))
             val verticalPoster = rawThumb ?: rawPoster
 
-            val qualityText = extractString(block, "quality")
-            val langText = extractString(block, "lang") ?: ""
-            val epCurrent = extractString(block, "episode_current") ?: ""
+            val qualityText = extractString(block, "quality") ?: ""
             val typeStr = extractString(block, "type")
 
-            private fun parseOnlyHd(raw: String?): SearchQuality? {
-            val text = raw?.uppercase() ?: return null
-           return if (text.contains("HD") || text.contains("1080") || text.contains("720")) SearchQuality.HD else null
-           }
-
+            val qUpper = qualityText.uppercase()
+            val parsedQuality = if (qUpper.contains("HD") || qUpper.contains("1080") || qUpper.contains("720")) {
+                SearchQuality.HD
+            } else {
+                null
+            }
 
             if (typeStr == "single") {
                 results.add(
@@ -83,7 +82,6 @@ object KKPhimUtils {
                     newAnimeSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.TvSeries) {
                         this.posterUrl = verticalPoster
                         this.quality = parsedQuality
-                        
                     }
                 )
             }

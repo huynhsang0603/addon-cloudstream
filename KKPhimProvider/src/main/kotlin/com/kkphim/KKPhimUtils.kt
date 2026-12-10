@@ -77,7 +77,7 @@ object KKPhimUtils {
                 results.add(
                     newAnimeSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.TvSeries) {
                         this.posterUrl = verticalPoster
-                        this.quality = posterBadge
+                        this.quality = posterTag
                         addDubStatus(isDub, epNum)
                     }
                 )

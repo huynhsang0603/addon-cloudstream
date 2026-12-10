@@ -59,7 +59,7 @@ object KKPhimUtils {
                         val audioInfo = "$langText $epCurrent".lowercase()
             val posterTag = when {
                 audioInfo.contains("lồng tiếng") -> SearchQuality.HQ
-                audioInfo.contains("thuyết minh") -> SearchQuality.Fourk
+                audioInfo.contains("thuyết minh") -> SearchQuality.FourK
                 audioInfo.contains("vietsub") -> SearchQuality.SD
                 else -> null
             }

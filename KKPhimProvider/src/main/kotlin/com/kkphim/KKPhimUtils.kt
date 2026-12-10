@@ -58,11 +58,12 @@ object KKPhimUtils {
             // Nhãn nằm ngay trên góc phải poster (thay thế vị trí chữ HD)
             val audioInfo = "$langText $epCurrent".lowercase()
             val posterTag = when {
-            audioInfo.contains("lồng tiếng") -> SearchQuality.Dub
-            audioInfo.contains("thuyết minh") -> SearchQuality.HQ
-            audioInfo.contains("vietsub") -> SearchQuality.Sub
-            else -> null
+                audioInfo.contains("lồng tiếng") -> SearchQuality.HQ
+                audioInfo.contains("thuyết minh") -> SearchQuality.FullHd
+                audioInfo.contains("vietsub") -> SearchQuality.SD
+                else -> null
             }
+
 
 
             if (typeStr == "single") {

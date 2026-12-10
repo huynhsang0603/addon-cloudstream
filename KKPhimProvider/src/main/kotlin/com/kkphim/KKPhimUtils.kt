@@ -40,34 +40,41 @@ object KKPhimUtils {
             val slug = extractString(block, "slug") ?: continue
 
             // Trong KKPhim: thumb_url là poster dọc, poster_url là banner ngang
+            
+
             val rawThumb = fixImageUrl(extractString(block, "thumb_url"))
             val rawPoster = fixImageUrl(extractString(block, "poster_url"))
             val verticalPoster = rawThumb ?: rawPoster
 
-            val qualityText = extractString(block, "quality")
             val langText = extractString(block, "lang") ?: ""
             val epCurrent = extractString(block, "episode_current") ?: ""
             val typeStr = extractString(block, "type")
 
-            val parsedQuality = parseQuality(qualityText)
-            val epNum = epCurrent.filter { it.isDigit() }.toIntOrNull()
-            val isDub = langText.lowercase().let {
-                it.contains("thuyết minh") || it.contains("lồng tiếng")
+            val rawInfo = "$langText $epCurrent".lowercase()
+            val hasLT = rawInfo.contains("lồng tiếng")
+            val hasTM = rawInfo.contains("thuyết minh")
+            val hasSub = rawInfo.contains("vietsub")
+
+            val audioTag = when {
+                hasLT && hasTM -> "[LT + TM]"
+                hasLT -> "[Lồng Tiếng]"
+                hasTM -> "[Thuyết Minh]"
+                hasSub -> "[Vietsub]"
+                else -> ""
             }
+
+            val displayTitle = if (audioTag.isNotEmpty()) "$title $audioTag" else title
 
             if (typeStr == "single") {
                 results.add(
-                    newMovieSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.Movie) {
+                    newMovieSearchResponse(displayTitle, "$mainUrl/v1/api/phim/$slug", TvType.Movie) {
                         this.posterUrl = verticalPoster
-                        this.quality = parsedQuality
                     }
                 )
             } else {
                 results.add(
-                    newAnimeSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.TvSeries) {
+                    newAnimeSearchResponse(displayTitle, "$mainUrl/v1/api/phim/$slug", TvType.TvSeries) {
                         this.posterUrl = verticalPoster
-                        this.quality = parsedQuality
-                        
                     }
                 )
             }
@@ -75,3 +82,4 @@ object KKPhimUtils {
         return results
     }
 }
+

@@ -56,7 +56,7 @@ object KKPhimUtils {
             val epNum = epCurrent.filter { it.isDigit() }.toIntOrNull()
 
             // Nhãn nằm ngay trên góc phải poster (thay thế vị trí chữ HD)
-            val audioInfo = "$langText $epCurrent".lowercase()
+                        val audioInfo = "$langText $epCurrent".lowercase()
             val posterTag = when {
                 audioInfo.contains("lồng tiếng") -> SearchQuality.HQ
                 audioInfo.contains("thuyết minh") -> SearchQuality.FullHd
@@ -64,13 +64,11 @@ object KKPhimUtils {
                 else -> null
             }
 
-
-
             if (typeStr == "single") {
                 results.add(
                     newMovieSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.Movie) {
                         this.posterUrl = verticalPoster
-                        this.quality = posterBadge
+                        this.quality = posterTag
                     }
                 )
             } else {

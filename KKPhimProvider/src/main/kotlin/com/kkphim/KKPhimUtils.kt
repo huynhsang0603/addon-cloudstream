@@ -56,7 +56,7 @@ object KKPhimUtils {
             val epNum = epCurrent.filter { it.isDigit() }.toIntOrNull()
 
             // Nhãn nằm ngay trên góc phải poster (thay thế vị trí chữ HD)
-                        val rawThumb = fixImageUrl(extractString(block, "thumb_url"))
+            val rawThumb = fixImageUrl(extractString(block, "thumb_url"))
             val rawPoster = fixImageUrl(extractString(block, "poster_url"))
             val verticalPoster = rawThumb ?: rawPoster
 

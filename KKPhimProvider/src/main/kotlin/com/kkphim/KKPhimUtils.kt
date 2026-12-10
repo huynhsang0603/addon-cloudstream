@@ -56,27 +56,34 @@ object KKPhimUtils {
             val epNum = epCurrent.filter { it.isDigit() }.toIntOrNull()
 
             // Nhãn nằm ngay trên góc phải poster (thay thế vị trí chữ HD)
-                        val audioInfo = "$langText $epCurrent".lowercase()
-            val posterTag = when {
-                audioInfo.contains("lồng tiếng") -> SearchQuality.HQ
-                audioInfo.contains("thuyết minh") -> SearchQuality.FourK
-                audioInfo.contains("vietsub") -> SearchQuality.SD
-                else -> null
+            val rawThumb = fixImageUrl(extractString(block, "thumb_url"))
+            val rawPoster = fixImageUrl(extractString(block, "poster_url"))
+            val verticalPoster = rawThumb ?: rawPoster
+
+            val qualityText = extractString(block, "quality")
+            val langText = extractString(block, "lang") ?: ""
+            val epCurrent = extractString(block, "episode_current") ?: ""
+            val typeStr = extractString(block, "type")
+
+            val parsedQuality = parseQuality(qualityText)
+            val epNum = epCurrent.filter { it.isDigit() }.toIntOrNull()
+            val isDub = langText.lowercase().let {
+                it.contains("thuyết minh") || it.contains("lồng tiếng")
             }
 
             if (typeStr == "single") {
                 results.add(
                     newMovieSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.Movie) {
                         this.posterUrl = verticalPoster
-                        this.quality = posterTag
+                        this.quality = parsedQuality
                     }
                 )
             } else {
                 results.add(
                     newAnimeSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.TvSeries) {
                         this.posterUrl = verticalPoster
-                        this.quality = posterTag
-                        addDubStatus(isDub, epNum)
+                        this.quality = parsedQuality
+                        
                     }
                 )
             }
@@ -84,3 +91,4 @@ object KKPhimUtils {
         return results
     }
 }
+            

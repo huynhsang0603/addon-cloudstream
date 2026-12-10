@@ -51,30 +51,33 @@ object KKPhimUtils {
             val typeStr = extractString(block, "type")
 
             val rawInfo = "$langText $epCurrent".lowercase()
-            val hasLT = rawInfo.contains("lồng tiếng")
-            val hasTM = rawInfo.contains("thuyết minh")
-            val hasSub = rawInfo.contains("vietsub")
+            val isDub = rawInfo.contains("lồng tiếng") || rawInfo.contains("thuyết minh")
+            val isSub = rawInfo.contains("vietsub")
+            val epNum = epCurrent.filter { it.isDigit() }.toIntOrNull()
 
-            val audioTag = when {
-                hasLT && hasTM -> "[LT + TM]"
-                hasLT -> "[Lồng Tiếng]"
-                hasTM -> "[Thuyết Minh]"
-                hasSub -> "[Vietsub]"
-                else -> ""
+            // Nhãn nằm ngay trên góc phải poster (thay thế vị trí chữ HD)
+            val audioInfo = "$langText $epCurrent".lowercase()
+            val posterTag = when {
+            audioInfo.contains("lồng tiếng") -> SearchQuality.Dub
+            audioInfo.contains("thuyết minh") -> SearchQuality.HQ
+            audioInfo.contains("vietsub") -> SearchQuality.Sub
+            else -> null
             }
 
-            val displayTitle = if (audioTag.isNotEmpty()) "$title $audioTag" else title
 
             if (typeStr == "single") {
                 results.add(
-                    newMovieSearchResponse(displayTitle, "$mainUrl/v1/api/phim/$slug", TvType.Movie) {
+                    newMovieSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.Movie) {
                         this.posterUrl = verticalPoster
+                        this.quality = posterBadge
                     }
                 )
             } else {
                 results.add(
-                    newAnimeSearchResponse(displayTitle, "$mainUrl/v1/api/phim/$slug", TvType.TvSeries) {
+                    newAnimeSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.TvSeries) {
                         this.posterUrl = verticalPoster
+                        this.quality = posterBadge
+                        addDubStatus(isDub, epNum)
                     }
                 )
             }
@@ -82,4 +85,3 @@ object KKPhimUtils {
         return results
     }
 }
-

@@ -25,8 +25,8 @@ class KKPhimProvider : MainAPI() {
         "$mainUrl/v1/api/danh-sach/phim-bo?category=co-trang,tien-hiep&sort_lang=thuyet-minh&year=$currentYear&country=trung-quoc" to "Cổ Trang Trung Quốc ($currentYear)",
 
         "$mainUrl/v1/api/the-loai/hoat-hinh?year=$currentYear&type=series" to "Phim Hoạt Hình",
-        "$mainUrl/v1/api/danh-sach/phim-bo?year=$currentYear&country=trung-quoc" to "Phim Bộ Trung Quốc ($currentYear)",
-        "$mainUrl/v1/api/quoc-gia/hong-kong?year=$currentYear&country=hong-kong&type=series" to "Phim Bộ Hồng Kông ($currentYear)",
+        "$mainUrl/v1/api/danh-sach/phim-bo?year=$currentYear&country=trung-quoc&sort_lang=thuyet-minh" to "Phim Bộ Trung Quốc ($currentYear)",
+        "$mainUrl/v1/api/danh-sach/phim-bo?year=$currentYear&country=hong-kong" to "Phim Bộ Hồng Kông ($currentYear)",
         "$mainUrl/v1/api/danh-sach/phim-bo?category=vo-thuat&country=trung-quoc" to "Phim Bộ Võ Thuật"
 
     )

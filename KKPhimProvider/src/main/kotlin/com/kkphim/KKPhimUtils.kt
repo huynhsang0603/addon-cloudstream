@@ -56,8 +56,8 @@ object KKPhimUtils {
             val epNum = epCurrent.filter { it.isDigit() }.toIntOrNull()
 
             // Nhãn nằm ngay trên góc phải poster (thay thế vị trí chữ HD)
-            val rawThumb = fixImageUrl(extractString(block, "thumb_url"))
-            val rawPoster = fixImageUrl(extractString(block, "poster_url"))
+            val rawThumb = extractString(block, "thumb_url")?.takeIf { it.startsWith("http") }
+            val rawPoster = extractString(block, "poster_url")?.takeIf { it.startsWith("http") }
             val verticalPoster = rawThumb ?: rawPoster
 
             val qualityText = extractString(block, "quality")
@@ -73,17 +73,19 @@ object KKPhimUtils {
 
             if (typeStr == "single") {
                 results.add(
-                    newMovieSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.Movie) {
+                    newMovieSearchResponse(title, "$mainUrl/api/phim/$slug", TvType.Movie) {
                         this.posterUrl = verticalPoster
                         this.quality = parsedQuality
                     }
                 )
             } else {
                 results.add(
-                    newAnimeSearchResponse(title, "$mainUrl/v1/api/phim/$slug", TvType.TvSeries) {
+                    newAnimeSearchResponse(title, "$mainUrl/api/phim/$slug", TvType.TvSeries) {
                         this.posterUrl = verticalPoster
                         this.quality = parsedQuality
-                        
+                        if (epNum != null) {
+                            addDubStatus(isDub, epNum)
+                        }
                     }
                 )
             }
@@ -91,4 +93,3 @@ object KKPhimUtils {
         return results
     }
 }
-            

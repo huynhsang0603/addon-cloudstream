@@ -18,13 +18,12 @@ class VSMOVProvider : MainAPI() {
     override val mainPage = mainPageOf(
         "$mainUrl/api/danh-sach/phim-moi-cap-nhat" to "Phim Mới Cập Nhật",
         "$mainUrl/api/danh-sach/subteam" to "Phim Subteam",
-        "$mainUrl/api/danh-sach/phim-bo?category=co-trang,tien-hiep&sort_lang=thuyet-minh&year=$currentYear&country=trung-quoc" to "Cổ Trang Trung Quốc ($currentYear)",
-        "$mainUrl/api/danh-sach/phim-bo?category=tien-hiep&country=trung-quoc&sort_lang=long-tieng" to "Phim Tiên Hiệp",
-        "$mainUrl/api/danh-sach/phim-bo?year=$currentYear&country=trung-quoc&sort_lang=thuyet-minh" to "Phim Bộ Trung Quốc ($currentYear)",
-        "$mainUrl/api/danh-sach/phim-bo?country=hong-kong?year=$currentYear" to "Phim Bộ Hồng Kông ($currentYear)",
-        "$mainUrl/api/danh-sach/phim-bo?category=kiem-hiep&country=trung-quoc" to "Phim Kiếm Hiệp"
+        "$mainUrl/api/the-loai/co-trang?year=$currentYear&country=trung-quoc&type=series" to "Cổ Trang Trung Quốc ($currentYear)",
+        "$mainUrl/api/the-loai/tien-hiep?country=trung-quoc" to "Phim Tiên Hiệp",
+        "$mainUrl/api/quoc-gia/trung-quoc?country=trung-quoc&type=series" to "Phim Bộ Trung Quốc",
+        "$mainUrl/api/quoc-gia/hong-kong?country=hong-kong&type=series" to "Phim Bộ Hồng Kông",
+        "$mainUrl/api/the-loai/kiem-hiep?country=trung-quoc" to "Phim Kiếm Hiệp"
     )
-
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val separator = if (request.data.contains("?")) "&" else "?"
         val url = "${request.data}${separator}page=$page"

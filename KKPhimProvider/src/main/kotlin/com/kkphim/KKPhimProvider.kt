@@ -165,32 +165,67 @@ class KKPhimProvider : MainAPI() {
             }
         }
     }
-    override suspend fun loadLinks(
+        override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         if (data.isBlank()) return false
-        var foundAny = false
+        val seenSubs = mutableSetOf<String>()
 
-        for (entry in data.split(";;")) {
-            val parts = entry.split("|", limit = 3)
-            val serverName = parts.getOrNull(0) ?: "KKPhim"
-            val m3u8Url = parts.getOrNull(1) ?: ""
-            val embedUrl = parts.getOrNull(2) ?: ""
+        val results = data.split(";;")
+            .filter { it.isNotBlank() }
+            .amap { entry ->
+                val parts = entry.split("|", limit = 3)
+                val serverName = parts.getOrNull(0)?.trim().takeUnless { it.isNullOrEmpty() } ?: "KKPhim"
+                val m3u8Url = parts.getOrNull(1)?.trim() ?: ""
+                val embedUrl = parts.getOrNull(2)?.trim() ?: ""
 
-            val ok = KKPhimExtractor.extractStream(
-                mainUrl = mainUrl,
-                sourceName = name,
-                embedUrl = embedUrl,
-                directM3u8 = m3u8Url,
-                serverName = serverName,
-                subtitleCallback = subtitleCallback,
-                callback = callback
-            )
-            if (ok) foundAny = true
-        }
-        return foundAny
+                if (m3u8Url.startsWith("http")) {
+                    // 1. Lấy phụ đề tự động từ trang embed (nếu có)
+                    if (embedUrl.startsWith("http")) {
+                        KKPhimExtractor.extractSubtitlesOnly(
+                            mainUrl = mainUrl,
+                            embedUrl = embedUrl,
+                            subtitleCallback = subtitleCallback,
+                            seenSubs = seenSubs
+                        )
+                    }
+
+                    // 2. Bóc tách toàn bộ mức chất lượng từ m3u8Url
+                    val m3u8Links = try {
+                        M3u8Helper.generateM3u8(
+                            source = "$name - $serverName",
+                            streamUrl = m3u8Url,
+                            referer = "https://phimapi.com",
+                            headers = mapOf(
+                                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                                "Origin" to "https://phimapi.com"
+                            )
+                        )
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+
+                    if (m3u8Links.isNotEmpty()) {
+                        m3u8Links.forEach(callback)
+                        return@amap true
+                    }
+                }
+
+                // Fallback sang KKPhimExtractor nếu chưa lấy được luồng
+                KKPhimExtractor.extractStream(
+                    mainUrl = mainUrl,
+                    sourceName = name,
+                    embedUrl = embedUrl,
+                    directM3u8 = m3u8Url,
+                    serverName = serverName,
+                    subtitleCallback = subtitleCallback,
+                    callback = callback,
+                    seenSubs = seenSubs
+                )
+            }
+
+        return results.any { it }
     }
-}

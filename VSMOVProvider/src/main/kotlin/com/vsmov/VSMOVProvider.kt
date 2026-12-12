@@ -169,7 +169,6 @@ return if (isMovie && allEpisodes.size == 1) {
     }
 }
 } // <-- Dấu ngoặc nhọn đóng hàm override suspend fun load(url: String)
-
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -177,25 +176,60 @@ return if (isMovie && allEpisodes.size == 1) {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         if (data.isBlank()) return false
-        var foundAny = false
+        val seenSubs = mutableSetOf<String>()
 
-        for (entry in data.split(";;")) {
-            val parts = entry.split("|", limit = 3)
-            val serverName = parts.getOrNull(0) ?: "VSMOV"
-            val m3u8Url = parts.getOrNull(1) ?: ""
-            val embedUrl = parts.getOrNull(2) ?: ""
+        val results = data.split(";;")
+            .filter { it.isNotBlank() }
+            .amap { entry ->
+                val parts = entry.split("|", limit = 3)
+                val serverName = parts.getOrNull(0)?.trim().takeUnless { it.isNullOrEmpty() } ?: "VSMOV"
+                val m3u8Url = parts.getOrNull(1)?.trim() ?: ""
+                val embedUrl = parts.getOrNull(2)?.trim() ?: ""
 
-            val ok = VSMOVExtractor.extractStream(
-                mainUrl = mainUrl,
-                sourceName = name,
-                embedUrl = embedUrl,
-                directM3u8 = m3u8Url,
-                serverName = serverName,
-                subtitleCallback = subtitleCallback,
-                callback = callback
-            )
-            if (ok) foundAny = true
-        }
-        return foundAny
+                if (m3u8Url.startsWith("http")) {
+                    if (embedUrl.startsWith("http")) {
+                        VSMOVExtractor.extractSubtitlesOnly(
+                            mainUrl = mainUrl,
+                            embedUrl = embedUrl,
+                            subtitleCallback = subtitleCallback,
+                            seenSubs = seenSubs
+                        )
+                    }
+
+                    val cdnHost = Regex("https?://[^/]+").find(m3u8Url)?.value ?: mainUrl
+                    val m3u8Links = try {
+                        M3u8Helper.generateM3u8(
+                            source = "$name - $serverName",
+                            streamUrl = m3u8Url,
+                            referer = "",
+                            headers = mapOf(
+                                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                                "Origin" to cdnHost
+                            )
+                        )
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+
+                    if (m3u8Links.isNotEmpty()) {
+                        m3u8Links.forEach(callback)
+                        return@amap true
+                    }
+                }
+
+                VSMOVExtractor.extractStream(
+                    mainUrl = mainUrl,
+                    sourceName = name,
+                    embedUrl = embedUrl,
+                    directM3u8 = m3u8Url,
+                    serverName = serverName,
+                    subtitleCallback = subtitleCallback,
+                    callback = callback,
+                    seenSubs = seenSubs
+                )
+            }
+
+        return results.any { it }
     }
 }
+

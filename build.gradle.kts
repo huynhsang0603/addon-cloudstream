@@ -4,7 +4,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 buildscript {
     repositories {
-        maven("https://googleapis.com")
         google()
         mavenCentral()
         maven("https://jitpack.io")
@@ -12,14 +11,13 @@ buildscript {
 
     dependencies {
         classpath("com.android.tools.build:gradle:8.9.1")
-        classpath("com.github.recloudstream:gradle:master-SNAPSHOT")
+        classpath("com.github.recloudstream:gradle:32895aedb6")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.0")
     }
 }
 
 allprojects {
     repositories {
-        maven("https://googleapis.com")
         google()
         mavenCentral()
         maven("https://jitpack.io")

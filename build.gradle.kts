@@ -10,8 +10,9 @@ buildscript {
     }
 
     dependencies {
-        classpath("com.android.tools.build:gradle:8.9.1")
-        classpath("com.github.recloudstream:gradle:32895aedb6")
+        classpath("com.android.tools.build:gradle:8.7.3")
+        // Dùng "-SNAPSHOT" (có dấu gạch ngang ở đầu) theo chuẩn chính thức của recloudstream
+        classpath("com.github.recloudstream:gradle:-SNAPSHOT")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.0")
     }
 }

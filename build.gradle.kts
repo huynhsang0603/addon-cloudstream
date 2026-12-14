@@ -64,7 +64,8 @@ subprojects {
         val implementation by configurations
         val cloudstream by configurations
 
-        cloudstream("com.lagradost:cloudstream3:pre-release")
+     cloudstream("com.github.recloudstream:cloudstream:pre-release")
+
 
         implementation(kotlin("stdlib"))
         implementation("com.github.Blatzar:NiceHttp:0.4.11")

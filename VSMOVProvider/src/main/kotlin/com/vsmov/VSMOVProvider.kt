@@ -169,14 +169,15 @@ return if (isMovie && allEpisodes.size == 1) {
     }
 }
 } // <-- Dấu ngoặc nhọn đóng hàm override suspend fun load(url: String)
-    override suspend fun loadLinks(
+        override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         if (data.isBlank()) return false
-        val seenSubs = mutableSetOf<String>()
+        val seenSubs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val seenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
         val results = data.split(";;")
             .filter { it.isNotBlank() }
@@ -186,36 +187,9 @@ return if (isMovie && allEpisodes.size == 1) {
                 val m3u8Url = parts.getOrNull(1)?.trim() ?: ""
                 val embedUrl = parts.getOrNull(2)?.trim() ?: ""
 
-                if (m3u8Url.startsWith("http")) {
-                    if (embedUrl.startsWith("http")) {
-                        VSMOVExtractor.extractSubtitlesOnly(
-                            mainUrl = mainUrl,
-                            embedUrl = embedUrl,
-                            subtitleCallback = subtitleCallback,
-                            seenSubs = seenSubs
-                        )
-                    }
-
-                    val cdnHost = Regex("https?://[^/]+").find(m3u8Url)?.value ?: mainUrl
-                    val m3u8Links = try {
-                        M3u8Helper.generateM3u8(
-                            source = "$name - $serverName",
-                            streamUrl = m3u8Url,
-                            referer = "",
-                            headers = mapOf(
-                                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-                                "Origin" to cdnHost
-                            )
-                        )
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-
-                    if (m3u8Links.isNotEmpty()) {
-                        m3u8Links.forEach(callback)
-                        return@amap true
-                    }
-                }
+                // Lọc trùng URL trước khi trích xuất để tránh gửi 2 link giống hệt nhau
+                val key = m3u8Url.ifBlank { embedUrl }
+                if (key.isBlank() || !seenLinks.add(key)) return@amap false
 
                 VSMOVExtractor.extractStream(
                     mainUrl = mainUrl,
@@ -231,5 +205,6 @@ return if (isMovie && allEpisodes.size == 1) {
 
         return results.any { it }
     }
+
 }
 

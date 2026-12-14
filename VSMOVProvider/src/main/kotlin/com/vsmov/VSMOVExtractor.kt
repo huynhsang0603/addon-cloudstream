@@ -155,7 +155,7 @@ object VSMOVExtractor {
         }
     }
 
-    private suspend fun emitLink(
+        private suspend fun emitLink(
         sourceName: String,
         serverName: String,
         url: String,
@@ -163,32 +163,17 @@ object VSMOVExtractor {
         callback: (ExtractorLink) -> Unit
     ) {
         val isM3u8 = url.contains(".m3u8", ignoreCase = true) || !url.contains(".mp4", ignoreCase = true)
-        val cdnHost = Regex("https?://[^/]+").find(url)?.value ?: referer
+        val validReferer = if (referer.startsWith("http")) referer else "https://vsmov.com"
+        val originHost = Regex("https?://[^/]+").find(validReferer)?.value ?: "https://vsmov.com"
+
         val streamHeaders = mapOf(
             "User-Agent" to USER_AGENT,
             "Accept" to "*/*",
-            "Connection" to "keep-alive",
-            "Origin" to cdnHost
+            "Referer" to validReferer,
+            "Origin" to originHost
         )
 
-        if (isM3u8) {
-            val m3u8Links = try {
-                M3u8Helper.generateM3u8(
-                    source = "$sourceName - $serverName",
-                    streamUrl = url,
-                    referer = "",
-                    headers = streamHeaders
-                )
-            } catch (_: Exception) {
-                emptyList()
-            }
-
-            if (m3u8Links.isNotEmpty()) {
-                m3u8Links.forEach(callback)
-                return
-            }
-        }
-
+        // Gửi thẳng 1 link gốc duy nhất để ExoPlayer tự chọn 1080p, không tách thành nhiều link con gây lỗi
         callback.invoke(
             newExtractorLink(
                 source = sourceName,
@@ -196,10 +181,11 @@ object VSMOVExtractor {
                 url = url,
                 type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
             ) {
-                this.referer = ""
+                this.referer = validReferer
                 this.headers = streamHeaders
                 this.quality = Qualities.P1080.value
             }
         )
     }
+
 }

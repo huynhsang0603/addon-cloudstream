@@ -1,10 +1,10 @@
 [
     {
         "iconUrl": "https://phimapi.com",
-        "fileHash": "sha256-05e89e1e9325962ecbce761174135a1884af178b4f6708b4912b8aa496a2be25",
+        "fileHash": "sha256-80a37f2f220c29755d412c42076d4e71fa801ae23f724fabeacdd2fac5bdb261",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/huynhsang0603/addon-cloudstream",
-        "fileSize": 31468,
+        "fileSize": 30634,
         "status": 1,
         "language": "vi",
         "authors": [
@@ -22,10 +22,10 @@
         "name": "KKPhimProvider"
     },
     {
-        "fileHash": "sha256-36c29da5bb6eaaed1b2c6ca2ac20025a5e41ac29e2124a6d3833572856c60f33",
+        "fileHash": "sha256-bbefc1fac52cd0b83c2c8839a7433a8a304c88cf7a6fa991bf7d194326fcebc5",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/huynhsang0603/addon-cloudstream",
-        "fileSize": 32485,
+        "fileSize": 30437,
         "status": 1,
         "language": "vi",
         "authors": [

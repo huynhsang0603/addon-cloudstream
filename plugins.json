@@ -22,10 +22,10 @@
         "name": "KKPhimProvider"
     },
     {
-        "fileHash": "sha256-40d88551c5b5e90bfbc06dfbfdf4790143fe3ce41c1f5407ae9a200afc71da41",
+        "fileHash": "sha256-cbaca8e80e18e1cec851541e9277fae542ef12d0b433fd13d9d245fda315fa7e",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/huynhsang0603/addon-cloudstream",
-        "fileSize": 29161,
+        "fileSize": 29124,
         "status": 1,
         "language": "vi",
         "authors": [

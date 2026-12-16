@@ -80,6 +80,7 @@ object VSMOVExtractor {
 
                 extractSubtitlesFromText(html, embedUrl, host, subtitleCallback, seenSubs)
 
+                // [VỊ TRÍ A] Sửa tại đây: mở rộng tìm cả endpoint stream/playlist trong HTML/JS
                 if (!hasDirectM3u8) {
                     val mediaRegex = Regex("""https?://[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?""")
                     val allMedia = mediaRegex.findAll(html).map { it.value }.toList()
@@ -94,22 +95,36 @@ object VSMOVExtractor {
                         emitLink(sourceName, serverName, bestMedia, embedUrl, callback)
                         return true
                     }
+
+                    val streamEndpointRegex = Regex(
+                        """https?://[^"'\s<>\\]+/(?:playlist|master|stream|hls|manifest|video)[^"'\s<>\\]*"""
+                    )
+                    val endpointMatch = streamEndpointRegex.find(html)?.value
+                    if (!endpointMatch.isNullOrBlank() && endpointMatch != embedUrl) {
+                        emitLink(sourceName, serverName, endpointMatch, embedUrl, callback)
+                        return true
+                    }
                 }
             }
 
+            // [VỊ TRÍ B] Sửa tại đây: mở rộng pattern bắt luồng và kiểm tra URL trả về trước khi emit
             if (!hasDirectM3u8) {
                 val resolver = WebViewResolver(
-                    interceptUrl = Regex("""\.(m3u8|mp4)(\?|$)|/playlist/|/master/"""),
+                    interceptUrl = Regex("""\.(?:m3u8|mp4|mpd)(?:\?|$)|/(?:playlist|master|stream|hls|manifest)(?:/|\?|$)"""),
                     useOkhttp = false,
-                    timeout = 10_000L
+                    timeout = 12_000L
                 )
                 val response = app.get(embedUrl, headers = headers, interceptor = resolver)
-                val interceptedUrl = response.url
+                val finalUrl = response.url
 
-                if (interceptedUrl.isNotBlank() && interceptedUrl != embedUrl) {
-                    emitLink(sourceName, serverName, interceptedUrl, embedUrl, callback)
+                if (finalUrl.isNotBlank() && finalUrl != embedUrl &&
+                    (finalUrl.contains("m3u8", true) || finalUrl.contains("mp4", true) ||
+                     finalUrl.contains("playlist", true) || finalUrl.contains("stream", true))
+                ) {
+                    emitLink(sourceName, serverName, finalUrl, embedUrl, callback)
                     return true
                 }
+
                 return loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)
             }
 
@@ -119,7 +134,6 @@ object VSMOVExtractor {
             directM3u8.startsWith("http")
         }
     }
-
     private suspend fun extractSubtitlesFromText(
         content: String,
         referenceUrl: String,
@@ -162,7 +176,12 @@ object VSMOVExtractor {
         referer: String,
         callback: (ExtractorLink) -> Unit
     ) {
-        val isM3u8 = url.contains(".m3u8", ignoreCase = true) || !url.contains(".mp4", ignoreCase = true)
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("http")) return
+
+        val isExplicitMp4 = cleanUrl.contains(".mp4", ignoreCase = true)
+        val linkType = if (isExplicitMp4) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
+
         val validReferer = if (referer.startsWith("http")) referer else "https://vsmov.com"
         val originHost = Regex("https?://[^/]+").find(validReferer)?.value ?: "https://vsmov.com"
 
@@ -173,19 +192,22 @@ object VSMOVExtractor {
             "Origin" to originHost
         )
 
-        // Gửi thẳng 1 link gốc duy nhất để ExoPlayer tự chọn 1080p, không tách thành nhiều link con gây lỗi
+        val qualityValue = when {
+            cleanUrl.contains("1080", ignoreCase = true) || cleanUrl.contains("fhd", ignoreCase = true) -> Qualities.P1080.value
+            cleanUrl.contains("720", ignoreCase = true) || cleanUrl.contains("hd", ignoreCase = true) -> Qualities.P720.value
+            else -> Qualities.Unknown.value
+        }
+
         callback.invoke(
             newExtractorLink(
                 source = sourceName,
                 name = "$sourceName - $serverName",
-                url = url,
-                type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                url = cleanUrl,
+                type = linkType
             ) {
                 this.referer = validReferer
                 this.headers = streamHeaders
-                this.quality = Qualities.P1080.value
+                this.quality = qualityValue
             }
         )
     }
-
-}

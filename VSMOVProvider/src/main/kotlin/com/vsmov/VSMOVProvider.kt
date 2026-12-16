@@ -15,15 +15,16 @@ class VSMOVProvider : MainAPI() {
     override var lang = "vi"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime)
 
-    override val mainPage = mainPageOf(
+        override val mainPage = mainPageOf(
         "$mainUrl/api/danh-sach/phim-moi-cap-nhat" to "Phim Mới Cập Nhật",
         "$mainUrl/api/danh-sach/subteam" to "Phim Subteam",
-        "$mainUrl/api/danh-sach/phim-bo?category=co-trang&country=trung-quoc" to "Cổ Trang Trung Quốc",
-        "$mainUrl/api/danh-sach/phim-bo?category=tien-hiep&country=trung-quoc" to "Phim Tiên Hiệp",
-        "$mainUrl/api/danh-sach/phim-bo?country=trung-quoc&year=$currentYear" to "Phim Bộ Trung Quốc ($currentYear)",
-        "$mainUrl/api/danh-sach/phim-bo?country=hong-kong" to "Phim Bộ Hồng Kông",
-        "$mainUrl/api/danh-sach/phim-bo?category=kiem-hiep&country=trung-quoc" to "Phim Kiếm Hiệp"
+        "$mainUrl/api/danh-sach/phim-bo?category=co-trang&country=trung-quoc&type=series" to "Cổ Trang Trung Quốc",
+        "$mainUrl/api/danh-sach/phim-bo?category=tien-hiep&country=trung-quoc&type=series" to "Phim Tiên Hiệp",
+        "$mainUrl/api/danh-sach/phim-bo?country=trung-quoc&year=$currentYear&type=series" to "Phim Bộ Trung Quốc ($currentYear)",
+        "$mainUrl/api/danh-sach/phim-bo?country=hong-kong&type=series" to "Phim Bộ Hồng Kông",
+        "$mainUrl/api/danh-sach/phim-bo?category=kiem-hiep&country=trung-quoc&type=series" to "Phim Kiếm Hiệp"
     )
+
 
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {

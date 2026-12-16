@@ -12,10 +12,11 @@ class VSMOVProvider : MainAPI() {
     private val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
     override var name = "VSMOV"
     override val hasMainPage = true
+    override val hasQuickSearch = true
     override var lang = "vi"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime)
 
-       override val mainPage = mainPageOf(
+    override val mainPage = mainPageOf(
         "$mainUrl/api/danh-sach/phim-moi-cap-nhat" to "Phim Mới Cập Nhật",
         "$mainUrl/api/danh-sach/subteam" to "Phim Subteam",
         "$mainUrl/api/the-loai/co-trang?country=trung-quoc&type=series" to "Cổ Trang Trung Quốc",
@@ -24,8 +25,6 @@ class VSMOVProvider : MainAPI() {
         "$mainUrl/api/quoc-gia/hong-kong?country=hong-kong&type=series" to "Phim Bộ Hồng Kông",
         "$mainUrl/api/the-loai/kiem-hiep?country=trung-quoc&type=series" to "Phim Kiếm Hiệp"
     )
-
-
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val separator = if (request.data.contains("?")) "&" else "?"
@@ -36,8 +35,21 @@ class VSMOVProvider : MainAPI() {
         return newHomePageResponse(HomePageList(request.name, list), hasNext = list.isNotEmpty())
     }
 
+    override suspend fun quickSearch(query: String): List<SearchResponse> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 3) return emptyList()
+
+        val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
+        val url = "$mainUrl/api/tim-kiem?keyword=$encodedQuery&limit=10&page=1"
+        val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
+        return parseItemsFromJson(resText)
+    }
+
     override suspend fun search(query: String): List<SearchResponse> {
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return emptyList()
+
+        val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
         val url = "$mainUrl/api/tim-kiem?keyword=$encodedQuery&limit=20&page=1"
         val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
         return parseItemsFromJson(resText)

@@ -1,8 +1,5 @@
 package com.kkphim
 
-
-
-
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import com.kkphim.KKPhimUtils.extractString
@@ -11,25 +8,25 @@ import com.kkphim.KKPhimUtils.parseItemsFromJson
 import java.net.URLEncoder
 import org.json.JSONObject
 
-
 class KKPhimProvider : MainAPI() {
     override var mainUrl = "https://phimapi.com"
     override var name = "KKPhim"
     override val hasMainPage = true
+    override val hasQuickSearch = true
     override var lang = "vi"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime)
     private val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-   override val mainPage = mainPageOf(
-    "$mainUrl/v1/api/danh-sach/phim-moi-cap-nhat" to "Phim Mới Cập Nhật",
-    "$mainUrl/v1/api/danh-sach/phim-bo?category=co-trang&year=$currentYear&country=trung-quoc" to "Cổ Trang Trung Quốc ($currentYear)",
-    "$mainUrl/v1/api/danh-sach/hoat-hinh?year=$currentYear" to "Phim Hoạt Hình",
-    "$mainUrl/v1/api/danh-sach/phim-bo?country=trung-quoc&sort_lang=thuyet-minh" to "Phim Bộ Trung Quốc",
-    "$mainUrl/v1/api/danh-sach/phim-bo?country=hong-kong" to "Phim Bộ Hồng Kông",
-    "$mainUrl/v1/api/danh-sach/phim-bo?category=vo-thuat&country=trung-quoc" to "Phim Bộ Võ Thuật"
-)
 
+    override val mainPage = mainPageOf(
+        "$mainUrl/v1/api/danh-sach/phim-moi-cap-nhat" to "Phim Mới Cập Nhật",
+        "$mainUrl/v1/api/danh-sach/phim-bo?category=co-trang&year=$currentYear&country=trung-quoc" to "Cổ Trang Trung Quốc ($currentYear)",
+        "$mainUrl/v1/api/danh-sach/hoat-hinh?year=$currentYear" to "Phim Hoạt Hình",
+        "$mainUrl/v1/api/danh-sach/phim-bo?country=trung-quoc&sort_lang=thuyet-minh" to "Phim Bộ Trung Quốc",
+        "$mainUrl/v1/api/danh-sach/phim-bo?country=hong-kong" to "Phim Bộ Hồng Kông",
+        "$mainUrl/v1/api/danh-sach/phim-bo?category=vo-thuat&country=trung-quoc" to "Phim Bộ Võ Thuật"
+    )
 
-   override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val separator = if (request.data.contains("?")) "&" else "?"
         val url = "${request.data}${separator}page=$page&limit=20"
         val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
@@ -38,8 +35,21 @@ class KKPhimProvider : MainAPI() {
         return newHomePageResponse(HomePageList(request.name, list), hasNext = list.isNotEmpty())
     }
 
+    override suspend fun quickSearch(query: String): List<SearchResponse> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 3) return emptyList()
+
+        val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
+        val url = "$mainUrl/v1/api/tim-kiem?keyword=$encodedQuery&limit=10"
+        val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
+        return parseItemsFromJson(resText)
+    }
+
     override suspend fun search(query: String): List<SearchResponse> {
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return emptyList()
+
+        val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
         val url = "$mainUrl/v1/api/tim-kiem?keyword=$encodedQuery&limit=20"
         val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
         return parseItemsFromJson(resText)
@@ -64,16 +74,12 @@ class KKPhimProvider : MainAPI() {
         val content = extractString(movieSection, "content")?.replace(Regex("<[^>]*>"), "")?.trim()
         val type = extractString(movieSection, "type")
         val year = Regex("\"year\"\\s*:\\s*(\\d{4})").find(movieSection)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val timePerEp = extractString(movieSection, "time") ?: ""
-
-       
 
         val episodesSection = itemBlock.substringAfter("\"episodes\"", "")
         val serverSplit = episodesSection.split("\"server_name\"")
 
         data class EpData(val server: String, val m3u8: String, val embed: String)
 
-        // Tách riêng 3 danh sách độc lập: Vietsub, Thuyết Minh, Lồng Tiếng
         val vietsubMap = LinkedHashMap<String, MutableList<EpData>>()
         val thuyetMinhMap = LinkedHashMap<String, MutableList<EpData>>()
         val longTiengMap = LinkedHashMap<String, MutableList<EpData>>()
@@ -105,7 +111,6 @@ class KKPhimProvider : MainAPI() {
             }
         }
 
-        // Hàm tạo danh sách tập gọn gàng: không mô tả rườm rà, giữ ảnh riêng từng tập
         fun buildEpisodes(map: Map<String, List<EpData>>, seasonNum: Int, tag: String): List<Episode> {
             return map.map { (epName, items) ->
                 val epNum = epName.filter { it.isDigit() }.toIntOrNull()
@@ -116,7 +121,6 @@ class KKPhimProvider : MainAPI() {
                     this.name = displayEpTitle
                     this.season = seasonNum
                     this.episode = epNum
-                    // Ảnh nền ngang dự phòng (CloudStream sẽ tự đè ảnh riêng từng tập từ TMDB nếu có)
                     this.posterUrl = horizontalBanner
                 }
             }
@@ -150,7 +154,6 @@ class KKPhimProvider : MainAPI() {
                 this.backgroundPosterUrl = horizontalBanner
                 this.year = year
                 this.plot = content
-                
             }
         } else {
             newTvSeriesLoadResponse(fullTitle, apiUrl, TvType.TvSeries, allEpisodes) {
@@ -159,18 +162,18 @@ class KKPhimProvider : MainAPI() {
                 this.year = year
                 this.plot = content
                 this.seasonNames = seasonNames
-               
             }
         }
     }
-        override suspend fun loadLinks(
+
+    override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         if (data.isBlank()) return false
-        val seenSubs = mutableSetOf<String>()
+        val seenSubs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
         val results = data.split(";;")
             .filter { it.isNotBlank() }
@@ -181,7 +184,6 @@ class KKPhimProvider : MainAPI() {
                 val embedUrl = parts.getOrNull(2)?.trim() ?: ""
 
                 if (m3u8Url.startsWith("http")) {
-                    // 1. Lấy phụ đề tự động từ trang embed (nếu có)
                     if (embedUrl.startsWith("http")) {
                         KKPhimExtractor.extractSubtitlesOnly(
                             mainUrl = mainUrl,
@@ -191,7 +193,6 @@ class KKPhimProvider : MainAPI() {
                         )
                     }
 
-                    // 2. Bóc tách toàn bộ mức chất lượng từ m3u8Url
                     val m3u8Links = try {
                         M3u8Helper.generateM3u8(
                             source = "$name - $serverName",
@@ -205,6 +206,8 @@ class KKPhimProvider : MainAPI() {
                     } catch (_: Exception) {
                         emptyList()
                     }
+
+
 
                     if (m3u8Links.isNotEmpty()) {
                         m3u8Links.forEach(callback)

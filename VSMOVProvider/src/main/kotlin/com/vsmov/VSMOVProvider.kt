@@ -24,6 +24,7 @@ class VSMOVProvider : MainAPI() {
         "$mainUrl/api/quoc-gia/hong-kong?country=hong-kong&type=series" to "Phim Bộ Hồng Kông",
         "$mainUrl/api/the-loai/kiem-hiep?country=trung-quoc" to "Phim Kiếm Hiệp"
     )
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val separator = if (request.data.contains("?")) "&" else "?"
         val url = "${request.data}${separator}page=$page"
@@ -45,15 +46,13 @@ class VSMOVProvider : MainAPI() {
         val movieSection = resText.substringBefore("\"episodes\"")
         val title = extractString(movieSection, "name") ?: return null
 
-        // Lấy riêng 2 trường ảnh: thumb_url (thường là poster dọc) và poster_url (thường là banner ngang)
         val rawThumb = extractString(movieSection, "thumb_url")?.takeIf { it.startsWith("http") }
         val rawPoster = extractString(movieSection, "poster_url")?.takeIf { it.startsWith("http") }
 
-        // Ưu tiên ảnh dọc cho Poster chính, ảnh ngang cho Banner & Thumbnail tập
         val verticalPoster = rawThumb ?: rawPoster
         val horizontalBanner = rawPoster ?: rawThumb
 
-        val content = extractString(movieSection, "content")?.replace(Regex("<[^>]*>"), "") // Xóa thẻ HTML thừa nếu có
+        val content = extractString(movieSection, "content")?.replace(Regex("<[^>]*>"), "")
         val type = extractString(movieSection, "type")
         val year = Regex("\"year\"\\s*:\\s*(\\d{4})").find(movieSection)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
@@ -61,115 +60,103 @@ class VSMOVProvider : MainAPI() {
         val serverRegex = Regex("\"server_name\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"\\s*,\\s*\"server_data\"\\s*:\\s*\\[(.*?)\\]")
         val epObjectRegex = Regex("\\{([^{}]+)\\}")
 
-        // Lưu thêm ảnh riêng của tập (nếu API từng tập có trường thumb/poster)
-        data class EpData(val server: String, val m3u8: String, val embed: String, val epThumb: String?)
-        
-    // 1. Khai báo 3 Map riêng biệt
-val vietsubMap = LinkedHashMap<String, MutableList<EpData>>()
-val thuyetMinhMap = LinkedHashMap<String, MutableList<EpData>>()
-val longTiengMap = LinkedHashMap<String, MutableList<EpData>>()
+        data class EpData(val server: String, val embed: String, val epThumb: String?)
 
-// 2. Giữ nguyên vòng lặp Regex của VSMOV (serverRegex & decodeJsonString)
-for (sMatch in serverRegex.findAll(episodesSection)) {
-    val rawServerName = decodeJsonString(sMatch.groupValues.getOrNull(1) ?: "")
-        .ifBlank { "Server" }
-    val lowerServer = rawServerName.lowercase()
+        val vietsubMap = LinkedHashMap<String, MutableList<EpData>>()
+        val thuyetMinhMap = LinkedHashMap<String, MutableList<EpData>>()
+        val longTiengMap = LinkedHashMap<String, MutableList<EpData>>()
 
-    // Phân loại vào 3 Map theo điều kiện chuỗi tên server
-    val targetMap = when {
-        lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") -> longTiengMap
-        lowerServer.contains("thuyết minh") || lowerServer.contains("thuyet minh") -> thuyetMinhMap
-        else -> vietsubMap
-    }
+        for (sMatch in serverRegex.findAll(episodesSection)) {
+            val rawServerName = decodeJsonString(sMatch.groupValues.getOrNull(1) ?: "")
+                .ifBlank { "Server" }
+            val lowerServer = rawServerName.lowercase()
 
-    val serverDataPart = sMatch.groupValues.getOrNull(2) ?: ""
+            val targetMap = when {
+                lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") -> longTiengMap
+                lowerServer.contains("thuyết minh") || lowerServer.contains("thuyet minh") -> thuyetMinhMap
+                else -> vietsubMap
+            }
 
-    // Đã sửa: dùng đúng biến epObjectRegex thay vì epRegex
-    for (epMatch in epObjectRegex.findAll(serverDataPart)) {
-        val epObj = epMatch.groupValues.getOrNull(1) ?: continue
-        val epName = decodeJsonString(extractString(epObj, "name") ?: "")
-        if (epName.isBlank()) continue
+            val serverDataPart = sMatch.groupValues.getOrNull(2) ?: ""
 
-        val m3u8Url = decodeJsonString(extractString(epObj, "link_m3u8") ?: "")
-        val embedUrl = decodeJsonString(extractString(epObj, "link_embed") ?: "")
-        val epSpecificThumb = decodeJsonString(
-            extractString(epObj, "thumb_url") ?: extractString(epObj, "poster_url") ?: ""
-        )
+            for (epMatch in epObjectRegex.findAll(serverDataPart)) {
+                val epObj = epMatch.groupValues.getOrNull(1) ?: continue
+                val epName = decodeJsonString(extractString(epObj, "name") ?: "")
+                if (epName.isBlank()) continue
 
-        if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
-            // Truyền đủ 4 tham số vào EpData của VSMOV
-            targetMap.getOrPut(epName) { mutableListOf() }
-                .add(EpData(rawServerName, m3u8Url, embedUrl, epSpecificThumb))
+                val embedUrl = decodeJsonString(extractString(epObj, "link_embed") ?: "")
+                val epSpecificThumb = decodeJsonString(
+                    extractString(epObj, "thumb_url") ?: extractString(epObj, "poster_url") ?: ""
+                )
+
+                if (embedUrl.startsWith("http")) {
+                    targetMap.getOrPut(epName) { mutableListOf() }
+                        .add(EpData(rawServerName, embedUrl, epSpecificThumb))
+                }
+            }
         }
-    }
-}
 
-// 3. Hàm chuyển đổi từng Map sang List<Episode> giữ nguyên ảnh từng tập (posterUrl)
-fun buildEpisodesFromMap(
-    map: LinkedHashMap<String, MutableList<EpData>>,
-    seasonNum: Int
-): List<Episode> {
-    return map.entries.mapIndexed { index, (epName, epDataList) ->
-        val epNumber = Regex("\\d+").find(epName)?.value?.toIntOrNull() ?: (index + 1)
-        
-        // Đã sửa: dùng đúng thuộc tính epThumb (kiểu String?) của EpData
-        val thumbUrl = epDataList.firstOrNull { !it.epThumb.isNullOrBlank() }?.epThumb
-            ?: horizontalBanner
+        fun buildEpisodesFromMap(
+            map: LinkedHashMap<String, MutableList<EpData>>,
+            seasonNum: Int
+        ): List<Episode> {
+            return map.entries.mapIndexed { index, (epName, epDataList) ->
+                val epNumber = Regex("\\d+").find(epName)?.value?.toIntOrNull() ?: (index + 1)
+                val thumbUrl = epDataList.firstOrNull { !it.epThumb.isNullOrBlank() }?.epThumb
+                    ?: horizontalBanner
 
-        // Đã sửa: đóng gói chuỗi theo chuẩn "server|m3u8|embed;;..." để hàm loadLinks phía dưới đọc được
-        val encodedData = epDataList.joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
+                val encodedData = epDataList.joinToString(";;") { "${it.server}|${it.embed}" }
 
-        newEpisode(encodedData) {
-            this.name = if (epName.all { it.isDigit() }) "Tập $epName" else epName
-            this.season = seasonNum
-            this.episode = epNumber
-            if (!thumbUrl.isNullOrBlank()) {
-                this.posterUrl = thumbUrl
+                newEpisode(encodedData) {
+                    this.name = if (epName.all { it.isDigit() }) "Tập $epName" else epName
+                    this.season = seasonNum
+                    this.episode = epNumber
+                    if (!thumbUrl.isNullOrBlank()) {
+                        this.posterUrl = thumbUrl
+                    }
+                }
+            }
+        }
+
+        val allEpisodes = mutableListOf<Episode>()
+        val seasonNames = mutableListOf<SeasonData>()
+
+        if (vietsubMap.isNotEmpty()) {
+            allEpisodes.addAll(buildEpisodesFromMap(vietsubMap, 1))
+            seasonNames.add(SeasonData(1, "Vietsub"))
+        }
+
+        if (thuyetMinhMap.isNotEmpty()) {
+            allEpisodes.addAll(buildEpisodesFromMap(thuyetMinhMap, 2))
+            seasonNames.add(SeasonData(2, "Thuyết Minh"))
+        }
+
+        if (longTiengMap.isNotEmpty()) {
+            allEpisodes.addAll(buildEpisodesFromMap(longTiengMap, 3))
+            seasonNames.add(SeasonData(3, "Lồng Tiếng"))
+        }
+
+        val isMovie = type == "single" || type == "movie"
+
+        return if (isMovie && allEpisodes.size == 1) {
+            newMovieLoadResponse(title, url, TvType.Movie, allEpisodes.first().data) {
+                this.posterUrl = verticalPoster
+                this.backgroundPosterUrl = horizontalBanner
+                this.year = year
+                this.plot = content
+            }
+        } else {
+            newTvSeriesLoadResponse(title, url, TvType.TvSeries, allEpisodes) {
+                this.posterUrl = verticalPoster
+                this.backgroundPosterUrl = horizontalBanner
+                this.year = year
+                this.plot = content
+                this.seasonNames = seasonNames
             }
         }
     }
-}
 
-// 4. Gom danh sách Episode từ 3 Map và tạo SeasonData tương ứng
-val allEpisodes = mutableListOf<Episode>()
-val seasonNames = mutableListOf<SeasonData>()
-
-if (vietsubMap.isNotEmpty()) {
-    allEpisodes.addAll(buildEpisodesFromMap(vietsubMap, 1))
-    seasonNames.add(SeasonData(1, "Vietsub"))
-}
-
-if (thuyetMinhMap.isNotEmpty()) {
-    allEpisodes.addAll(buildEpisodesFromMap(thuyetMinhMap, 2))
-    seasonNames.add(SeasonData(2, "Thuyết Minh"))
-}
-
-if (longTiengMap.isNotEmpty()) {
-    allEpisodes.addAll(buildEpisodesFromMap(longTiengMap, 3))
-    seasonNames.add(SeasonData(3, "Lồng Tiếng"))
-}
-
-// 5. Trả về đúng biến title, url, verticalPoster, content, type của VSMOV
-val isMovie = type == "single" || type == "movie"
-
-return if (isMovie && allEpisodes.size == 1) {
-    newMovieLoadResponse(title, url, TvType.Movie, allEpisodes.first().data) {
-        this.posterUrl = verticalPoster
-        this.backgroundPosterUrl = horizontalBanner
-        this.year = year
-        this.plot = content
-    }
-} else {
-    newTvSeriesLoadResponse(title, url, TvType.TvSeries, allEpisodes) {
-        this.posterUrl = verticalPoster
-        this.backgroundPosterUrl = horizontalBanner
-        this.year = year
-        this.plot = content
-        this.seasonNames = seasonNames
-    }
-}
-} // <-- Dấu ngoặc nhọn đóng hàm override suspend fun load(url: String)
-        override suspend fun loadLinks(
+    override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
@@ -182,20 +169,16 @@ return if (isMovie && allEpisodes.size == 1) {
         val results = data.split(";;")
             .filter { it.isNotBlank() }
             .amap { entry ->
-                val parts = entry.split("|", limit = 3)
+                val parts = entry.split("|", limit = 2)
                 val serverName = parts.getOrNull(0)?.trim().takeUnless { it.isNullOrEmpty() } ?: "VSMOV"
-                val m3u8Url = parts.getOrNull(1)?.trim() ?: ""
-                val embedUrl = parts.getOrNull(2)?.trim() ?: ""
+                val embedUrl = parts.getOrNull(1)?.trim() ?: ""
 
-                // Lọc trùng URL trước khi trích xuất để tránh gửi 2 link giống hệt nhau
-                val key = m3u8Url.ifBlank { embedUrl }
-                if (key.isBlank() || !seenLinks.add(key)) return@amap false
+                if (embedUrl.isBlank() || !seenLinks.add(embedUrl)) return@amap false
 
                 VSMOVExtractor.extractStream(
                     mainUrl = mainUrl,
                     sourceName = name,
                     embedUrl = embedUrl,
-                    directM3u8 = m3u8Url,
                     serverName = serverName,
                     subtitleCallback = subtitleCallback,
                     callback = callback,
@@ -205,6 +188,4 @@ return if (isMovie && allEpisodes.size == 1) {
 
         return results.any { it }
     }
-
 }
-

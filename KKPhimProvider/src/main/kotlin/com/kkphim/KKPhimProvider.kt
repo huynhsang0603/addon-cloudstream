@@ -19,17 +19,15 @@ class KKPhimProvider : MainAPI() {
     override var lang = "vi"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime)
     private val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-    override val mainPage = mainPageOf(
-        "$mainUrl/v1/api/home/" to "Phim Mới Cập Nhật",
-      
-        "$mainUrl/v1/api/danh-sach/phim-bo?category=co-trang,tien-hiep&sort_lang=thuyet-minh&year=$currentYear&country=trung-quoc" to "Cổ Trang Trung Quốc ($currentYear)",
+   override val mainPage = mainPageOf(
+    "$mainUrl/v1/api/danh-sach/phim-moi-cap-nhat" to "Phim Mới Cập Nhật",
+    "$mainUrl/v1/api/danh-sach/phim-bo?category=co-trang&year=$currentYear&country=trung-quoc" to "Cổ Trang Trung Quốc ($currentYear)",
+    "$mainUrl/v1/api/danh-sach/hoat-hinh?year=$currentYear" to "Phim Hoạt Hình",
+    "$mainUrl/v1/api/danh-sach/phim-bo?country=trung-quoc&sort_lang=thuyet-minh" to "Phim Bộ Trung Quốc",
+    "$mainUrl/v1/api/danh-sach/phim-bo?country=hong-kong" to "Phim Bộ Hồng Kông",
+    "$mainUrl/v1/api/danh-sach/phim-bo?category=vo-thuat&country=trung-quoc" to "Phim Bộ Võ Thuật"
+)
 
-        "$mainUrl/v1/api/the-loai/hoat-hinh?year=$currentYear&type=series" to "Phim Hoạt Hình",
-        "$mainUrl/v1/api/danh-sach/phim-bo?year=$currentYear&country=trung-quoc&sort_lang=thuyet-minh" to "Phim Bộ Trung Quốc ($currentYear)",
-        "$mainUrl/v1/api/danh-sach/phim-bo?year=$currentYear&country=hong-kong" to "Phim Bộ Hồng Kông ($currentYear)",
-        "$mainUrl/v1/api/danh-sach/phim-bo?category=vo-thuat&country=trung-quoc" to "Phim Bộ Võ Thuật"
-
-    )
 
    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val separator = if (request.data.contains("?")) "&" else "?"

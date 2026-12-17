@@ -31,13 +31,14 @@ object VSMOVExtractor {
                     .trimEnd('/')
                     .replace("/video/", "/stream/") + "/master.m3u8"
 
-                emitLink(
-                    sourceName = sourceName,
-                    serverName = "$serverName (Master)",
-                    url = fastM3u8,
-                    referer = "https://vsmov.com",
-                    callback = callback
-                )
+                            emitLink(
+                sourceName = sourceName,
+                serverName = "$serverName (Master)",
+                url = fastM3u8,
+                referer = embedUrl,
+                callback = callback
+            )
+
                 emittedFastMaster = true
             }
 
@@ -145,7 +146,7 @@ object VSMOVExtractor {
         }
     }
 
-    private suspend fun emitLink(
+        private suspend fun emitLink(
         sourceName: String,
         serverName: String,
         url: String,
@@ -158,41 +159,24 @@ object VSMOVExtractor {
         val isExplicitMp4 = cleanUrl.contains(".mp4", ignoreCase = true)
         val linkType = if (isExplicitMp4) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
 
-        val isStreamVsMov = cleanUrl.contains("streamvsmov.com", ignoreCase = true)
-        val validReferer = when {
-            isStreamVsMov -> "https://vsmov.com"
-            referer.startsWith("http") -> referer
-            else -> "https://vsmov.com"
-        }
+        // Lấy domain gốc từ referer (link embed) hoặc fallback về domain của cleanUrl
+        val originHost = Regex("https?://[^/]+").find(referer.trim())?.value
+            ?: Regex("https?://[^/]+").find(cleanUrl)?.value
+            ?: "https://vsmov.com"
 
-        val streamHeaders = if (isStreamVsMov) {
-            mapOf(
-                "User-Agent" to USER_AGENT,
-                "Accept" to "*/*",
-                "Referer" to validReferer
-            )
-        } else {
-            val originHost = Regex("https?://[^/]+").find(validReferer)?.value ?: "https://vsmov.com"
-            mapOf(
-                "User-Agent" to USER_AGENT,
-                "Accept" to "*/*",
-                "Referer" to validReferer,
-                "Origin" to originHost
-            )
-        }
+        val validReferer = "$originHost/"
+
+        val streamHeaders = mapOf(
+            "User-Agent" to USER_AGENT.trim(),
+            "Accept" to "*/*",
+            "Referer" to validReferer,
+            "Origin" to originHost
+        )
+
         val qualityValue = when {
             cleanUrl.contains("1080", ignoreCase = true) || cleanUrl.contains("fhd", ignoreCase = true) -> Qualities.P1080.value
             cleanUrl.contains("720", ignoreCase = true) || cleanUrl.contains("hd", ignoreCase = true) -> Qualities.P720.value
             else -> Qualities.Unknown.value
-
-
-
-
-
-
-
-
-
         }
 
         callback.invoke(
@@ -205,13 +189,8 @@ object VSMOVExtractor {
                 this.referer = validReferer
                 this.headers = streamHeaders
                 this.quality = qualityValue
-
-
-
-
-
-
             }
         )
     }
 }
+

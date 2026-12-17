@@ -180,24 +180,87 @@ object VSMOVExtractor {
                 "Origin" to originHost
             )
         }
+        // ✅ DÁN ĐOẠN NÀY VÀO THAY THẾ:
+        if (isExplicitMp4) {
+            val qualityValue = when {
+                cleanUrl.contains("1080", ignoreCase = true) || cleanUrl.contains("fhd", ignoreCase = true) -> Qualities.P1080.value
+                cleanUrl.contains("720", ignoreCase = true) || cleanUrl.contains("hd", ignoreCase = true) -> Qualities.P720.value
+                else -> Qualities.Unknown.value
+            }
 
-        val qualityValue = when {
-            cleanUrl.contains("1080", ignoreCase = true) || cleanUrl.contains("fhd", ignoreCase = true) -> Qualities.P1080.value
-            cleanUrl.contains("720", ignoreCase = true) || cleanUrl.contains("hd", ignoreCase = true) -> Qualities.P720.value
-            else -> Qualities.Unknown.value
+            callback.invoke(
+                newExtractorLink(
+                    source = sourceName,
+                    name = "$sourceName - $serverName",
+                    url = cleanUrl,
+                    type = ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = validReferer
+                    this.headers = streamHeaders
+                    this.quality = qualityValue
+                }
+            )
+            return
         }
 
-        callback.invoke(
-            newExtractorLink(
-                source = sourceName,
-                name = "$sourceName - $serverName",
-                url = cleanUrl,
-                type = linkType
-            ) {
-                this.referer = validReferer
-                this.headers = streamHeaders
-                this.quality = qualityValue
+        var generatedLinks: List<ExtractorLink> = emptyList()
+        for (attempt in 1..3) {
+            generatedLinks = try {
+                val checkRes = app.get(cleanUrl, headers = streamHeaders, timeout = 5L)
+                if (checkRes.isSuccessful && checkRes.text.contains("#EXTM3U")) {
+                    M3u8Helper.generateM3u8(
+                        source = sourceName,
+                        streamUrl = cleanUrl,
+                        referer = validReferer,
+                        headers = streamHeaders
+                    )
+                } else {
+                    emptyList()
+                }
+            } catch (_: Exception) {
+                emptyList()
             }
-        )
-    }
-}
+
+            if (generatedLinks.isNotEmpty()) break
+            kotlinx.coroutines.delay(400L * attempt)
+        }
+
+        if (generatedLinks.isNotEmpty()) {
+            generatedLinks.forEach { link ->
+                callback.invoke(
+                    newExtractorLink(
+                        source = sourceName,
+                        name = "$sourceName - $serverName (${Qualities.getStringByInt(link.quality)})",
+                        url = link.url,
+                        type = ExtractorLinkType.M3U8
+                    ) {
+                        this.referer = validReferer
+                        this.headers = streamHeaders
+                        this.quality = link.quality
+                    }
+                )
+            }
+        } else {
+            val qualityValue = when {
+                cleanUrl.contains("1080", ignoreCase = true) || cleanUrl.contains("fhd", ignoreCase = true) -> Qualities.P1080.value
+                cleanUrl.contains("720", ignoreCase = true) || cleanUrl.contains("hd", ignoreCase = true) -> Qualities.P720.value
+                else -> Qualities.Unknown.value
+            }
+
+            callback.invoke(
+                newExtractorLink(
+                    source = sourceName,
+                    name = "$sourceName - $serverName",
+                    url = cleanUrl,
+                    type = ExtractorLinkType.M3U8
+                ) {
+                    this.referer = validReferer
+                    this.headers = streamHeaders
+                    this.quality = qualityValue
+                }
+            )
+        }
+          }
+
+        
+  

@@ -160,26 +160,23 @@ object VSMOVExtractor {
         val linkType = if (isExplicitMp4) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
 
         // Lấy domain gốc từ referer (link embed) hoặc fallback về domain của cleanUrl
-        val originHost = Regex("https?://[^/]+").find(referer.trim())?.value
+                val originHost = Regex("https?://[^/]+").find(referer.trim())?.value
             ?: Regex("https?://[^/]+").find(cleanUrl)?.value
             ?: "https://vsmov.com"
-
         val validReferer = "$originHost/"
 
         val streamHeaders = mapOf(
             "User-Agent" to USER_AGENT.trim(),
             "Accept" to "*/*",
+            "Accept-Encoding" to "identity",
+            "Connection" to "keep-alive",
             "Referer" to validReferer,
             "Origin" to originHost
         )
 
-        val qualityValue = when {
-            cleanUrl.contains("1080", ignoreCase = true) || cleanUrl.contains("fhd", ignoreCase = true) -> Qualities.P1080.value
-            cleanUrl.contains("720", ignoreCase = true) || cleanUrl.contains("hd", ignoreCase = true) -> Qualities.P720.value
-            else -> Qualities.Unknown.value
-        }
+        
 
-        callback.invoke(
+                callback.invoke(
             newExtractorLink(
                 source = sourceName,
                 name = "$sourceName - $serverName",
@@ -188,9 +185,7 @@ object VSMOVExtractor {
             ) {
                 this.referer = validReferer
                 this.headers = streamHeaders
-                this.quality = qualityValue
+                this.quality = Qualities.Unknown.value
             }
         )
-    }
-}
 

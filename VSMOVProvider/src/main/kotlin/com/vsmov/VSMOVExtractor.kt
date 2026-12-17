@@ -174,8 +174,6 @@ object VSMOVExtractor {
             "Origin" to originHost
         )
 
-        
-
                 callback.invoke(
             newExtractorLink(
                 source = sourceName,
@@ -188,5 +186,5 @@ object VSMOVExtractor {
                 this.quality = Qualities.Unknown.value
             }
         )
-        )
     }
+}

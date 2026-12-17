@@ -188,4 +188,5 @@ object VSMOVExtractor {
                 this.quality = Qualities.Unknown.value
             }
         )
-
+        )
+    }

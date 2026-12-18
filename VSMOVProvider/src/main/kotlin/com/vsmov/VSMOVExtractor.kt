@@ -3,10 +3,14 @@ package com.vsmov
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
+import java.net.URLEncoder
 
 object VSMOVExtractor {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+    // THAY ĐƯỜNG DẪN RENDER CỦA BẠN VÀO ĐÂY (giữ nguyên đuôi /proxy)
+    private const val RENDER_PROXY = "https://hsl-chong-lag.onrender.com"
 
     suspend fun extractStream(
         mainUrl: String,
@@ -48,13 +52,14 @@ object VSMOVExtractor {
         return try {
             var hasEmitted = false
 
-            // 2. NGUỒN 1 (Bản gốc trực tiếp): Kèm đầy đủ Referer
+            // 2. NGUỒN 1 (Chính - Hút đa luồng qua Render Proxy): Kèm đầy đủ Origin & Referer
             if (validDirectM3u8.startsWith("http")) {
                 emitLink(
                     sourceName = sourceName,
-                    serverName = serverName,
+                    serverName = "$serverName [Render]",
                     url = validDirectM3u8,
                     referer = cleanEmbed,
+                    useRenderProxy = true,
                     callback = callback
                 )
                 hasEmitted = true
@@ -77,7 +82,7 @@ object VSMOVExtractor {
             } catch (_: Exception) {
             }
 
-            // 4. NGUỒN 2 (Bản WebView): Luôn chạy và gắn tag #webview để CloudStream không tự động gộp/ẩn mất
+            // 4. NGUỒN 2 (Dự phòng - WebView): Giữ lại để chuyển qua lại khi Render đang ngủ hoặc lỗi
             val resolver = WebViewResolver(
                 interceptUrl = Regex("""(?:vsmov\.com/stream/[^"'\s]+/master\.m3u8|\.(?:m3u8|mp4|mpd)(?:\?|$))"""),
                 useOkhttp = false,
@@ -89,13 +94,13 @@ object VSMOVExtractor {
             if (finalUrl.isNotBlank() && finalUrl != cleanEmbed &&
                 (finalUrl.contains(".m3u8", true) || finalUrl.contains(".mp4", true) || finalUrl.contains(".mpd", true))
             ) {
-                // Thêm #webview vào cuối URL để CloudStream luôn hiển thị thành 2 nguồn riêng biệt
                 val distinctWebViewUrl = if (finalUrl.contains("#")) finalUrl else "$finalUrl#webview"
                 emitLink(
                     sourceName = sourceName,
                     serverName = "$serverName [WebView]",
                     url = distinctWebViewUrl,
                     referer = cleanEmbed,
+                    useRenderProxy = false,
                     callback = callback
                 )
                 return true
@@ -147,6 +152,7 @@ object VSMOVExtractor {
         serverName: String,
         url: String,
         referer: String,
+        useRenderProxy: Boolean,
         callback: (ExtractorLink) -> Unit
     ) {
         val cleanUrl = url.trim()
@@ -156,6 +162,16 @@ object VSMOVExtractor {
         val linkType = if (isExplicitMp4) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
 
         val embedOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
+
+        // Nếu bật Render Proxy -> Bọc URL kèm Origin & Referer để Python hút đa luồng
+        val finalStreamUrl = if (useRenderProxy && RENDER_PROXY.startsWith("http")) {
+            val encU = URLEncoder.encode(cleanUrl, "UTF-8")
+            val encO = URLEncoder.encode(embedOrigin, "UTF-8")
+            val encR = URLEncoder.encode(referer.trim(), "UTF-8")
+            "$RENDER_PROXY?u=$encU&o=$encO&r=$encR"
+        } else {
+            cleanUrl
+        }
 
         val streamHeaders = mapOf(
             "User-Agent" to USER_AGENT,
@@ -170,7 +186,7 @@ object VSMOVExtractor {
             newExtractorLink(
                 source = sourceName,
                 name = "$sourceName - $serverName",
-                url = cleanUrl,
+                url = finalStreamUrl,
                 type = linkType
             ) {
                 this.referer = referer.trim()

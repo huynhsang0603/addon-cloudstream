@@ -8,41 +8,37 @@ object VSMOVExtractor {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-       suspend fun extractStream(
+    suspend fun extractStream(
         mainUrl: String,
         sourceName: String,
-        masterUrl: String?,
+        masterUrl: String? = null,
         embedUrl: String?,
         serverName: String,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit,
         seenSubs: MutableSet<String> = mutableSetOf()
     ): Boolean {
-        val cleanMaster = masterUrl?.trim().orEmpty()
         val cleanEmbed = embedUrl?.trim().orEmpty()
+        if (!cleanEmbed.startsWith("http")) return false
 
-        // Xác định URL trang /video/<id> để tải HTML bóc phụ đề (ưu tiên embedUrl, nếu thiếu thì suy từ masterUrl)
-        val effectiveEmbed = when {
-            cleanEmbed.startsWith("http") -> cleanEmbed
-            cleanMaster.contains("/stream/") -> cleanMaster
-                .substringBefore("?")
-                .substringBeforeLast("/master.m3u8")
-                .replaceFirst("/stream/", "/video/")
-            else -> ""
+        // Tự chuyển v15.../video/<id> -> v15.../stream/<id>/master.m3u8 để phát ngay không mở WebView
+        val directStreamUrl = if (cleanEmbed.contains("https://streamvsmov.com")) {
+            cleanEmbed.substringBefore("?").trimEnd('/')
+                .replaceFirst("/video/", "/stream/") + "/master.m3u8"
+        } else {
+            ""
         }
-
-        if (!cleanMaster.startsWith("http") && !effectiveEmbed.startsWith("http")) return false
 
         return try {
             var hasEmitted = false
 
-            // 1. ƯU TIÊN CHÍNH: Phát thẳng masterUrl nếu có
-            if (cleanMaster.startsWith("http")) {
+            // 1. ƯU TIÊN CHÍNH: Phát trực tiếp luồng master.m3u8 vừa chuyển đổi
+            if (directStreamUrl.startsWith("http")) {
                 emitLink(
                     sourceName = sourceName,
                     serverName = serverName,
-                    url = cleanMaster,
-                    referer = effectiveEmbed.ifBlank { cleanMaster },
+                    url = directStreamUrl,
+                    referer = cleanEmbed,
                     callback = callback
                 )
                 hasEmitted = true
@@ -55,45 +51,43 @@ object VSMOVExtractor {
                 "User-Agent" to USER_AGENT
             )
 
-            if (effectiveEmbed.startsWith("http")) {
-                try {
-                    val embedHost = Regex("https?://[^/]+").find(effectiveEmbed)?.value ?: mainUrl
-                    val rawHtml = app.get(effectiveEmbed, headers = pageHeaders, timeout = 6L).text
-                    if (rawHtml.isNotBlank()) {
-                        val unpacked = JsUnpacker(rawHtml).unpack() ?: ""
-                        val html = "$rawHtml\n$unpacked".replace("\\/", "/")
-                        extractSubtitlesFromText(html, effectiveEmbed, embedHost, subtitleCallback, seenSubs)
-                    }
-                } catch (_: Exception) {
+            try {
+                val embedHost = Regex("https?://[^/]+").find(cleanEmbed)?.value ?: mainUrl
+                val rawHtml = app.get(cleanEmbed, headers = pageHeaders, timeout = 6L).text
+                if (rawHtml.isNotBlank()) {
+                    val unpacked = JsUnpacker(rawHtml).unpack() ?: ""
+                    val html = "$rawHtml\n$unpacked".replace("\\/", "/")
+                    extractSubtitlesFromText(html, cleanEmbed, embedHost, subtitleCallback, seenSubs)
                 }
+            } catch (_: Exception) {
             }
 
-            // Nếu đã phát bằng masterUrl thì kết thúc luôn, bỏ qua WebViewResolver
+            // Đã phát trực tiếp rồi thì dừng luôn, tuyệt đối không mở WebViewResolver
             if (hasEmitted) return true
 
-            // 3. DỰ PHÒNG: Chỉ chạy WebViewResolver khi masterUrl bị trống
+            // 3. DỰ PHÒNG: Chỉ chạy WebViewResolver khi gặp domain lạ không tự đổi link được
             val resolver = WebViewResolver(
                 interceptUrl = Regex("""(?:streamvsmov\.com/stream/[^"'\s]+/master\.m3u8|\.(?:m3u8|mp4|mpd)(?:\?|$))"""),
                 useOkhttp = false,
                 timeout = 12_000L
             )
-            val response = app.get(effectiveEmbed, headers = pageHeaders, interceptor = resolver)
+            val response = app.get(cleanEmbed, headers = pageHeaders, interceptor = resolver)
             val finalUrl = response.url
 
-            if (finalUrl.isNotBlank() && finalUrl != effectiveEmbed &&
+            if (finalUrl.isNotBlank() && finalUrl != cleanEmbed &&
                 (finalUrl.contains(".m3u8", true) || finalUrl.contains(".mp4", true) || finalUrl.contains(".mpd", true))
             ) {
                 emitLink(
                     sourceName = sourceName,
                     serverName = "$serverName (Embed)",
                     url = finalUrl,
-                    referer = effectiveEmbed,
+                    referer = cleanEmbed,
                     callback = callback
                 )
                 return true
             }
 
-            loadExtractor(effectiveEmbed, "$mainUrl/", subtitleCallback, callback)
+            loadExtractor(cleanEmbed, "$mainUrl/", subtitleCallback, callback)
         } catch (e: Exception) {
             e.printStackTrace()
             false
@@ -107,15 +101,17 @@ object VSMOVExtractor {
         subtitleCallback: (SubtitleFile) -> Unit,
         seenSubs: MutableSet<String>
     ) {
-        val subRegex = Regex("""["']([^"'\s<>\\]+\.(?:vtt|srt)(?:\?[^"'\s<>\\]*)?)["']""")
-        val baseDir = referenceUrl.substringBeforeLast("/")
+        val subRegex = Regex("""["']([^"'\s<>\\]+\.(?:vtt|srt)(?:\?[^"'\s<>\\]*)?)["']""", RegexOption.IGNORE_CASE)
+        // Giữ nguyên URL trang /video/<id> làm gốc để ghép đúng đường dẫn tương đối subtitle/vie_xxx.vtt
+        val embedBase = referenceUrl.substringBefore("?").trimEnd('/')
 
         for (match in subRegex.findAll(content)) {
-            val rawPath = match.groupValues.getOrNull(1) ?: continue
+            val rawPath = match.groupValues.getOrNull(1)?.trim() ?: continue
             val subUrl = when {
-                rawPath.startsWith("http") -> rawPath
+                rawPath.startsWith("http", ignoreCase = true) -> rawPath
+                rawPath.startsWith("//") -> "https:$rawPath"
                 rawPath.startsWith("/") -> "$host$rawPath"
-                else -> "$baseDir/$rawPath"
+                else -> "$embedBase/$rawPath"
             }
 
             val isNew = synchronized(seenSubs) { seenSubs.add(subUrl) }
@@ -123,6 +119,7 @@ object VSMOVExtractor {
                 val langName = when {
                     subUrl.contains("eng", ignoreCase = true) || subUrl.contains("_en", ignoreCase = true) -> "English"
                     subUrl.contains("chi", ignoreCase = true) || subUrl.contains("zh", ignoreCase = true) -> "Tiếng Trung"
+                    subUrl.contains("kor", ignoreCase = true) || subUrl.contains("_ko", ignoreCase = true) -> "Tiếng Hàn"
                     else -> "Tiếng Việt"
                 }
                 subtitleCallback.invoke(newSubtitleFile(lang = langName, url = subUrl))

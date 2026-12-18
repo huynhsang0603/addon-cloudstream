@@ -11,105 +11,83 @@ object VSMOVExtractor {
     suspend fun extractStream(
         mainUrl: String,
         sourceName: String,
-        embedUrl: String,
+        masterUrl: String?,
+        embedUrl: String?,
         serverName: String,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit,
         seenSubs: MutableSet<String> = mutableSetOf()
     ): Boolean {
-        if (!embedUrl.startsWith("http")) return false
+        val cleanMaster = masterUrl?.trim().orEmpty()
+        val cleanEmbed = embedUrl?.trim().orEmpty()
 
-        return try {
-            var emittedFastMaster = false
+        var hasEmitted = false
 
-            // 1. ƯU TIÊN CAO NHẤT: Tự chuyển đổi nhanh link https://streamvsmov.com sang master.m3u8
-            if (embedUrl.contains("streamvsmov.com", ignoreCase = true) &&
-                embedUrl.contains("/video/", ignoreCase = true)
-            ) {
-                val fastM3u8 = embedUrl
-                    .substringBefore("?")
-                    .trimEnd('/')
-                    .replace("/video/", "/stream/") + "/master.m3u8"
-
-                            emitLink(
+        // 1. ƯU TIÊN CHÍNH: Xuất thẳng link master.m3u8 nếu có
+        if (cleanMaster.startsWith("http")) {
+            emitLink(
                 sourceName = sourceName,
-                serverName = "$serverName (Master)",
-                url = fastM3u8,
-                referer = embedUrl,
+                serverName = serverName,
+                url = cleanMaster,
+                referer = cleanEmbed.ifBlank { cleanMaster },
                 callback = callback
             )
+            hasEmitted = true
+        }
 
-                emittedFastMaster = true
+        // Tách phụ đề từ link embed (nếu có)
+        if (cleanEmbed.startsWith("http")) {
+            try {
+                val embedHost = Regex("https?://[^/]+").find(cleanEmbed)?.value ?: mainUrl
+                val pageHeaders = mapOf(
+                    "Referer" to "$mainUrl/",
+                    "Origin" to mainUrl,
+                    "User-Agent" to USER_AGENT
+                )
+                val rawHtml = app.get(cleanEmbed, headers = pageHeaders, timeout = 5L).text
+                if (rawHtml.isNotBlank()) {
+                    val unpacked = JsUnpacker(rawHtml).unpack() ?: ""
+                    val html = "$rawHtml\n$unpacked".replace("\\/", "/")
+                    extractSubtitlesFromText(html, cleanEmbed, embedHost, subtitleCallback, seenSubs)
+                }
+            } catch (_: Exception) {
             }
+        }
 
-            // 2. DỰ PHÒNG (EMBED) & QUÉT PHỤ ĐỀ
-            val host = Regex("https?://[^/]+").find(embedUrl)?.value ?: mainUrl
-            val headers = mapOf(
+        // Nếu đã có link master.m3u8 thì dừng luôn, không cần chạy WebView cho link embed nữa
+        if (hasEmitted) return true
+
+        // 2. DỰ PHÒNG: Nếu không có master.m3u8 thì dùng link embed qua WebViewResolver
+        if (!cleanEmbed.startsWith("http")) return false
+
+        return try {
+            val pageHeaders = mapOf(
                 "Referer" to "$mainUrl/",
                 "Origin" to mainUrl,
                 "User-Agent" to USER_AGENT
             )
-
-            val rawHtml = try {
-                app.get(embedUrl, headers = headers, timeout = 5L).text
-            } catch (_: Exception) {
-                ""
-            }
-
-            if (rawHtml.isNotBlank()) {
-                val unpacked = JsUnpacker(rawHtml).unpack() ?: ""
-                val html = "$rawHtml\n$unpacked".replace("\\/", "/")
-
-                extractSubtitlesFromText(html, embedUrl, host, subtitleCallback, seenSubs)
-
-                val mediaRegex = Regex("""https?://[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?""")
-                val allMedia = mediaRegex.findAll(html).map { it.value }.toList()
-
-                val fallbackMedia = allMedia.firstOrNull {
-                    it.contains("1080", true) || it.contains("fhd", true) ||
-                    it.contains("master", true) || it.contains("index", true)
-                } ?: allMedia.firstOrNull()
-
-                if (!fallbackMedia.isNullOrBlank()) {
-                    val fastUrlCheck = embedUrl.substringBefore("?").trimEnd('/').replace("/video/", "/stream/") + "/master.m3u8"
-                    if (!emittedFastMaster || fallbackMedia != fastUrlCheck) {
-                        emitLink(
-                            sourceName = sourceName,
-                            serverName = if (emittedFastMaster) "$serverName (Dự phòng)" else serverName,
-                            url = fallbackMedia,
-                            referer = embedUrl,
-                            callback = callback
-                        )
-                    }
-                    return true
-                }
-            }
-
-            if (emittedFastMaster) return true
-
-            // 3. DỰ PHÒNG CUỐI CÙNG: WebViewResolver nếu không bắt được từ HTML
             val resolver = WebViewResolver(
                 interceptUrl = Regex("""(?:streamvsmov\.com/stream/[^"'\s]+/master\.m3u8|\.(?:m3u8|mp4|mpd)(?:\?|$))"""),
                 useOkhttp = false,
                 timeout = 12_000L
             )
-            val response = app.get(embedUrl, headers = headers, interceptor = resolver)
+            val response = app.get(cleanEmbed, headers = pageHeaders, interceptor = resolver)
             val finalUrl = response.url
 
-            if (finalUrl.isNotBlank() && finalUrl != embedUrl &&
+            if (finalUrl.isNotBlank() && finalUrl != cleanEmbed &&
                 (finalUrl.contains(".m3u8", true) || finalUrl.contains(".mp4", true) || finalUrl.contains(".mpd", true))
             ) {
                 emitLink(
                     sourceName = sourceName,
                     serverName = "$serverName (Embed)",
                     url = finalUrl,
-                    referer = embedUrl,
+                    referer = cleanEmbed,
                     callback = callback
                 )
                 return true
             }
 
-            loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)
+            loadExtractor(cleanEmbed, "$mainUrl/", subtitleCallback, callback)
         } catch (e: Exception) {
             e.printStackTrace()
             false
@@ -146,7 +124,7 @@ object VSMOVExtractor {
         }
     }
 
-        private suspend fun emitLink(
+    private suspend fun emitLink(
         sourceName: String,
         serverName: String,
         url: String,
@@ -159,29 +137,27 @@ object VSMOVExtractor {
         val isExplicitMp4 = cleanUrl.contains(".mp4", ignoreCase = true)
         val linkType = if (isExplicitMp4) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
 
-        // Lấy domain gốc từ referer (link embed) hoặc fallback về domain của cleanUrl
-                val originHost = Regex("https?://[^/]+").find(referer.trim())?.value
-            ?: Regex("https?://[^/]+").find(cleanUrl)?.value
+        // Tự động lấy đúng Origin theo subdomain của URL phát (ví dụ: https://streamvsmov.com hoặc https://streamvsmov.com)
+        val streamOrigin = Regex("https?://[^/]+").find(cleanUrl)?.value
+            ?: Regex("https?://[^/]+").find(referer.trim())?.value
             ?: "https://vsmov.com"
-        val validReferer = "$originHost/"
 
         val streamHeaders = mapOf(
-            "User-Agent" to USER_AGENT.trim(),
+            "User-Agent" to USER_AGENT,
             "Accept" to "*/*",
-            "Accept-Encoding" to "identity",
-            "Connection" to "keep-alive",
-            "Referer" to validReferer,
-            "Origin" to originHost
+            "Accept-Language" to "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Origin" to streamOrigin,
+            "Connection" to "keep-alive"
         )
 
-                callback.invoke(
+        callback.invoke(
             newExtractorLink(
                 source = sourceName,
                 name = "$sourceName - $serverName",
                 url = cleanUrl,
                 type = linkType
             ) {
-                this.referer = validReferer
+                this.referer = ""
                 this.headers = streamHeaders
                 this.quality = Qualities.Unknown.value
             }

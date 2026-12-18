@@ -21,12 +21,43 @@ object VSMOVExtractor {
         val cleanEmbed = embedUrl?.trim().orEmpty()
         if (!cleanEmbed.startsWith("http")) return false
 
-                val directStreamUrl = if (cleanEmbed.contains("https://streamvsmov.com")) {
-            cleanEmbed.substringBefore("?").trimEnd('/')
+                      val cleanEmbed = embedUrl?.trim().orEmpty()
+        if (!cleanEmbed.startsWith("http")) return false
+
+        // 1. Kiểm tra nhanh link master.m3u8 tự ghép (tối đa 2 giây)
+        var validDirectM3u8 = ""
+        if (cleanEmbed.contains("https://streamvsmov.com")) {
+            val candidateUrl = cleanEmbed.substringBefore("?").trimEnd('/')
                 .replaceFirst("/video/", "/stream/") + "/master.m3u8"
-        } else {
-            ""
+            val streamOrigin = Regex("https?://[^/]+").find(candidateUrl)?.value ?: "https://vsmov.com"
+            try {
+                val testRes = app.get(
+                    candidateUrl,
+                    headers = mapOf("User-Agent" to USER_AGENT, "Origin" to streamOrigin),
+                    timeout = 2L
+                ).text
+                if (testRes.contains("#EXTM3U")) {
+                    validDirectM3u8 = candidateUrl
+                }
+            } catch (_: Exception) {
+            }
         }
+
+        return try {
+            var hasEmitted = false
+
+            // 2. ƯU TIÊN CHÍNH: Phát trực tiếp luồng master.m3u8 nếu kiểm tra hợp lệ
+            if (validDirectM3u8.startsWith("http")) {
+                emitLink(
+                    sourceName = sourceName,
+                    serverName = serverName,
+                    url = validDirectM3u8,
+                    referer = cleanEmbed,
+                    callback = callback
+                )
+                hasEmitted = true
+            }
+
 
 
         return try {

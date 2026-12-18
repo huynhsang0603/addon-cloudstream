@@ -76,8 +76,7 @@ class VSMOVProvider : MainAPI() {
 
         data class EpData(val server: String, val m3u8: String, val embed: String, val epThumb: String?)
         
-    targetMap.getOrPut(epName) { mutableListOf() }.add(EpData(rawServerName, hlsLink, webLink, epSpecificThumb))
-}
+    
 
         val vietsubMap = LinkedHashMap<String, MutableList<EpData>>()
         val thuyetMinhMap = LinkedHashMap<String, MutableList<EpData>>()

@@ -10,7 +10,7 @@ object VSMOVExtractor {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     // THAY ĐƯỜNG DẪN RENDER CỦA BẠN VÀO ĐÂY (giữ nguyên đuôi /proxy)
-    private const val RENDER_PROXY = "https://hsl-chong-lag.onrender.com"
+    private const val RENDER_PROXY = "https://hsl-chong-lag.onrender.com/proxy"
 
     suspend fun extractStream(
         mainUrl: String,

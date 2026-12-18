@@ -21,13 +21,13 @@ object VSMOVExtractor {
         val cleanEmbed = embedUrl?.trim().orEmpty()
         if (!cleanEmbed.startsWith("http")) return false
 
-        // Tự chuyển v15.../video/<id> -> v15.../stream/<id>/master.m3u8 để phát ngay không mở WebView
-        val directStreamUrl = if (cleanEmbed.contains("https://streamvsmov.com")) {
+                val directStreamUrl = if (cleanEmbed.contains("https://streamvsmov.com")) {
             cleanEmbed.substringBefore("?").trimEnd('/')
                 .replaceFirst("/video/", "/stream/") + "/master.m3u8"
         } else {
             ""
         }
+
 
         return try {
             var hasEmitted = false

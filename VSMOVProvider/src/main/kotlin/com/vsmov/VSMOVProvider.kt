@@ -74,7 +74,12 @@ class VSMOVProvider : MainAPI() {
         val serverRegex = Regex("\"server_name\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"\\s*,\\s*\"server_data\"\\s*:\\s*\\[(.*?)\\]")
         val epObjectRegex = Regex("\\{([^{}]+)\\}")
 
-        data class EpData(val server: String, val embed: String, val epThumb: String?)
+        data class EpData(val server: String, val m3u8: String, val embed: String, val epThumb: String?)
+        val hlsLink = decodeJsonString(extractString(epObj, "link_m3u8") ?: "")
+val webLink = decodeJsonString(extractString(epObj, "link_embed") ?: "")
+if (hlsLink.startsWith("http") || webLink.startsWith("http")) {
+    targetMap.getOrPut(epName) { mutableListOf() }.add(EpData(rawServerName, hlsLink, webLink, epSpecificThumb))
+}
 
         val vietsubMap = LinkedHashMap<String, MutableList<EpData>>()
         val thuyetMinhMap = LinkedHashMap<String, MutableList<EpData>>()
@@ -119,7 +124,8 @@ class VSMOVProvider : MainAPI() {
                 val thumbUrl = epDataList.firstOrNull { !it.epThumb.isNullOrBlank() }?.epThumb
                     ?: horizontalBanner
 
-                val encodedData = epDataList.joinToString(";;") { "${it.server}|${it.embed}" }
+                val encodedData = epDataList.joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
+
 
                 newEpisode(encodedData) {
                     this.name = if (epName.all { it.isDigit() }) "Tập $epName" else epName
@@ -183,14 +189,18 @@ class VSMOVProvider : MainAPI() {
         val results = data.split(";;")
             .filter { it.isNotBlank() }
             .amap { entry ->
-                val parts = entry.split("|", limit = 2)
-                val serverName = parts.getOrNull(0)?.trim().takeUnless { it.isNullOrEmpty() } ?: "VSMOV"
-                val embedUrl = parts.getOrNull(1)?.trim() ?: ""
+                val parts = entry.split("|", limit = 3)
+val serverName = parts.getOrNull(0)?.trim().takeUnless { it.isNullOrEmpty() } ?: "VSMOV"
+val masterUrl = parts.getOrNull(1)?.trim() ?: ""
+val embedUrl = parts.getOrNull(2)?.trim() ?: ""
 
-                if (embedUrl.isBlank() || !seenLinks.add(embedUrl)) return@amap false
+val checkKey = masterUrl.ifBlank { embedUrl }
+if (checkKey.isBlank() || !seenLinks.add(checkKey)) return@amap false
 
                 VSMOVExtractor.extractStream(
                     mainUrl = mainUrl,
+                    masterUrl = masterUrl,
+                    
                     sourceName = name,
                     embedUrl = embedUrl,
                     serverName = serverName,

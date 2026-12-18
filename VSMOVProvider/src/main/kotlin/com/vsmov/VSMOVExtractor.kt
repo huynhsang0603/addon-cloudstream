@@ -9,7 +9,6 @@ object VSMOVExtractor {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    // THAY ĐƯỜNG DẪN RENDER CỦA BẠN VÀO ĐÂY (giữ nguyên đuôi /proxy)
     private const val RENDER_PROXY = "https://hsl-chong-lag.onrender.com/proxy"
 
     suspend fun extractStream(
@@ -52,7 +51,7 @@ object VSMOVExtractor {
         return try {
             var hasEmitted = false
 
-            // 2. NGUỒN 1 (Chính - Hút đa luồng qua Render Proxy): Kèm đầy đủ Origin & Referer
+            // 2. NGUỒN 1: Hút đa luồng qua Render Singapore
             if (validDirectM3u8.startsWith("http")) {
                 emitLink(
                     sourceName = sourceName,
@@ -82,9 +81,9 @@ object VSMOVExtractor {
             } catch (_: Exception) {
             }
 
-            // 4. NGUỒN 2 (Dự phòng - WebView): Giữ lại để chuyển qua lại khi Render đang ngủ hoặc lỗi
+            // 4. NGUỒN 2: WebView chạy trực tiếp, KHÔNG đi qua Render
             val resolver = WebViewResolver(
-                interceptUrl = Regex("""(?:vsmov\.com/stream/[^"'\s]+/master\.m3u8|\.(?:m3u8|mp4|mpd)(?:\?|$))"""),
+                interceptUrl = Regex("""(?:streamvsmov\.com/stream/[^"'\s]+/master\.m3u8|\.(?:m3u8|mp4|mpd)(?:\?|$))"""),
                 useOkhttp = false,
                 timeout = 12_000L
             )
@@ -100,7 +99,7 @@ object VSMOVExtractor {
                     serverName = "$serverName [WebView]",
                     url = distinctWebViewUrl,
                     referer = cleanEmbed,
-                    useRenderProxy = false,
+                    useRenderProxy = false, // Không qua Render
                     callback = callback
                 )
                 return true
@@ -163,8 +162,7 @@ object VSMOVExtractor {
 
         val embedOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
 
-        // Nếu bật Render Proxy -> Bọc URL kèm Origin & Referer để Python hút đa luồng
-        val finalStreamUrl = if (useRenderProxy && RENDER_PROXY.startsWith("http")) {
+        val finalStreamUrl = if (useRenderProxy) {
             val encU = URLEncoder.encode(cleanUrl, "UTF-8")
             val encO = URLEncoder.encode(embedOrigin, "UTF-8")
             val encR = URLEncoder.encode(referer.trim(), "UTF-8")
@@ -173,14 +171,18 @@ object VSMOVExtractor {
             cleanUrl
         }
 
-        val streamHeaders = mapOf(
-            "User-Agent" to USER_AGENT,
-            "Accept" to "*/*",
-            "Accept-Language" to "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
-            "Origin" to embedOrigin,
-            "Referer" to referer.trim(),
-            "Connection" to "keep-alive"
-        )
+        val streamHeaders = if (useRenderProxy) {
+            mapOf("User-Agent" to USER_AGENT)
+        } else {
+            mapOf(
+                "User-Agent" to USER_AGENT,
+                "Accept" to "*/*",
+                "Accept-Language" to "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+                "Origin" to embedOrigin,
+                "Referer" to referer.trim(),
+                "Connection" to "keep-alive"
+            )
+        }
 
         callback.invoke(
             newExtractorLink(
@@ -189,7 +191,7 @@ object VSMOVExtractor {
                 url = finalStreamUrl,
                 type = linkType
             ) {
-                this.referer = referer.trim()
+                this.referer = if (useRenderProxy) "" else referer.trim()
                 this.headers = streamHeaders
                 this.quality = Qualities.Unknown.value
             }

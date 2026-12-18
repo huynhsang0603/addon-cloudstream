@@ -102,15 +102,15 @@ if (hlsLink.startsWith("http") || webLink.startsWith("http")) {
                 val epObj = epMatch.groupValues.getOrNull(1) ?: continue
                 val epName = decodeJsonString(extractString(epObj, "name") ?: "")
                 if (epName.isBlank()) continue
-
+                val m3u8Url = decodeJsonString(extractString(epObj, "link_m3u8") ?: "")
                 val embedUrl = decodeJsonString(extractString(epObj, "link_embed") ?: "")
                 val epSpecificThumb = decodeJsonString(
                     extractString(epObj, "thumb_url") ?: extractString(epObj, "poster_url") ?: ""
                 )
 
-                if (embedUrl.startsWith("http")) {
+                if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
                     targetMap.getOrPut(epName) { mutableListOf() }
-                        .add(EpData(rawServerName, embedUrl, epSpecificThumb))
+                        .add(EpData(rawServerName, m3u8Url, embedUrl, epSpecificThumb))
                 }
             }
         }
@@ -124,9 +124,7 @@ if (hlsLink.startsWith("http") || webLink.startsWith("http")) {
                 val thumbUrl = epDataList.firstOrNull { !it.epThumb.isNullOrBlank() }?.epThumb
                     ?: horizontalBanner
 
-                val encodedData = epDataList.joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
-
-
+               val encodedData = epDataList.joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
                 newEpisode(encodedData) {
                     this.name = if (epName.all { it.isDigit() }) "Tập $epName" else epName
                     this.season = seasonNum

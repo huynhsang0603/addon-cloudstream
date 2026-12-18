@@ -23,7 +23,7 @@ object VSMOVExtractor {
 
         val embedOrigin = Regex("https?://[^/]+").find(cleanEmbed)?.value ?: "https://vsmov.com"
 
-        // 1. Kiểm tra link master.m3u8 tự ghép cho mọi subdomain của vsmov.com (có kèm Referer)
+        // 1. Lấy link trực tiếp (ưu tiên masterUrl truyền vào, hoặc tự ghép từ /video/ -> /stream/)
         var validDirectM3u8 = masterUrl?.trim().orEmpty()
         if (!validDirectM3u8.startsWith("http") && cleanEmbed.contains("vsmov.com") && cleanEmbed.contains("/video/")) {
             val candidateUrl = cleanEmbed.substringBefore("?").trimEnd('/')
@@ -48,7 +48,7 @@ object VSMOVExtractor {
         return try {
             var hasEmitted = false
 
-            // 2. NGUỒN 1 (Bản gốc): Phát trực tiếp luồng master.m3u8 chất lượng gốc (kèm Referer)
+            // 2. NGUỒN 1 (Bản gốc trực tiếp): Kèm đầy đủ Referer
             if (validDirectM3u8.startsWith("http")) {
                 emitLink(
                     sourceName = sourceName,
@@ -60,7 +60,7 @@ object VSMOVExtractor {
                 hasEmitted = true
             }
 
-            // 3. BÓC PHỤ ĐỀ (.vtt / .srt) TỪ TRANG /video/<id>
+            // 3. BÓC PHỤ ĐỀ (.vtt / .srt) TỪ TRANG NHÚNG
             val pageHeaders = mapOf(
                 "Referer" to "$mainUrl/",
                 "Origin" to mainUrl,
@@ -77,7 +77,7 @@ object VSMOVExtractor {
             } catch (_: Exception) {
             }
 
-            // 4. NGUỒN 2: Luôn chạy thêm WebViewResolver để tạo nguồn dự phòng [WebView] (kèm Referer)
+            // 4. NGUỒN 2 (Bản WebView): Luôn chạy và gắn tag #webview để CloudStream không tự động gộp/ẩn mất
             val resolver = WebViewResolver(
                 interceptUrl = Regex("""(?:vsmov\.com/stream/[^"'\s]+/master\.m3u8|\.(?:m3u8|mp4|mpd)(?:\?|$))"""),
                 useOkhttp = false,
@@ -89,10 +89,12 @@ object VSMOVExtractor {
             if (finalUrl.isNotBlank() && finalUrl != cleanEmbed &&
                 (finalUrl.contains(".m3u8", true) || finalUrl.contains(".mp4", true) || finalUrl.contains(".mpd", true))
             ) {
+                // Thêm #webview vào cuối URL để CloudStream luôn hiển thị thành 2 nguồn riêng biệt
+                val distinctWebViewUrl = if (finalUrl.contains("#")) finalUrl else "$finalUrl#webview"
                 emitLink(
                     sourceName = sourceName,
                     serverName = "$serverName [WebView]",
-                    url = finalUrl,
+                    url = distinctWebViewUrl,
                     referer = cleanEmbed,
                     callback = callback
                 )

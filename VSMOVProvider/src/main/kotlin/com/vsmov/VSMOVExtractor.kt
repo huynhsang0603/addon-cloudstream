@@ -162,11 +162,11 @@ object VSMOVExtractor {
 
         val embedOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
 
-        val finalStreamUrl = if (useRenderProxy) {
+               val finalStreamUrl = if (useRenderProxy) {
             val encU = URLEncoder.encode(cleanUrl, "UTF-8")
             val encO = URLEncoder.encode(embedOrigin, "UTF-8")
             val encR = URLEncoder.encode(referer.trim(), "UTF-8")
-            "$RENDER_PROXY?u=$encU&o=$encO&r=$encR"
+            "$RENDER_PROXY?u=$encU&o=$encO&r=$encR&ext=.m3u8"
         } else {
             cleanUrl
         }

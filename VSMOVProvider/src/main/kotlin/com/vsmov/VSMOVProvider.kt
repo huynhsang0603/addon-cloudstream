@@ -75,9 +75,7 @@ class VSMOVProvider : MainAPI() {
         val epObjectRegex = Regex("\\{([^{}]+)\\}")
 
         data class EpData(val server: String, val m3u8: String, val embed: String, val epThumb: String?)
-        val hlsLink = decodeJsonString(extractString(epObj, "link_m3u8") ?: "")
-val webLink = decodeJsonString(extractString(epObj, "link_embed") ?: "")
-if (hlsLink.startsWith("http") || webLink.startsWith("http")) {
+        
     targetMap.getOrPut(epName) { mutableListOf() }.add(EpData(rawServerName, hlsLink, webLink, epSpecificThumb))
 }
 

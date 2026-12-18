@@ -74,9 +74,7 @@ class VSMOVProvider : MainAPI() {
         val serverRegex = Regex("\"server_name\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"\\s*,\\s*\"server_data\"\\s*:\\s*\\[(.*?)\\]")
         val epObjectRegex = Regex("\\{([^{}]+)\\}")
 
-        data class EpData(val server: String, val m3u8: String, val embed: String, val epThumb: String?)
-        
-    
+        data class EpData(val server: String, val embed: String, val epThumb: String?)
 
         val vietsubMap = LinkedHashMap<String, MutableList<EpData>>()
         val thuyetMinhMap = LinkedHashMap<String, MutableList<EpData>>()
@@ -84,6 +82,8 @@ class VSMOVProvider : MainAPI() {
 
         for (sMatch in serverRegex.findAll(episodesSection)) {
             val rawServerName = decodeJsonString(sMatch.groupValues.getOrNull(1) ?: "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
                 .ifBlank { "Server" }
             val lowerServer = rawServerName.lowercase()
 
@@ -99,15 +99,15 @@ class VSMOVProvider : MainAPI() {
                 val epObj = epMatch.groupValues.getOrNull(1) ?: continue
                 val epName = decodeJsonString(extractString(epObj, "name") ?: "")
                 if (epName.isBlank()) continue
-                val m3u8Url = decodeJsonString(extractString(epObj, "link_m3u8") ?: "")
+
                 val embedUrl = decodeJsonString(extractString(epObj, "link_embed") ?: "")
                 val epSpecificThumb = decodeJsonString(
                     extractString(epObj, "thumb_url") ?: extractString(epObj, "poster_url") ?: ""
                 )
 
-                if (m3u8Url.startsWith("http") || embedUrl.startsWith("http")) {
+                if (embedUrl.startsWith("http")) {
                     targetMap.getOrPut(epName) { mutableListOf() }
-                        .add(EpData(rawServerName, m3u8Url, embedUrl, epSpecificThumb))
+                        .add(EpData(rawServerName, embedUrl, epSpecificThumb))
                 }
             }
         }
@@ -121,7 +121,7 @@ class VSMOVProvider : MainAPI() {
                 val thumbUrl = epDataList.firstOrNull { !it.epThumb.isNullOrBlank() }?.epThumb
                     ?: horizontalBanner
 
-               val encodedData = epDataList.joinToString(";;") { "${it.server}|${it.m3u8}|${it.embed}" }
+                val encodedData = epDataList.joinToString(";;") { "${it.server}|${it.embed}" }
                 newEpisode(encodedData) {
                     this.name = if (epName.all { it.isDigit() }) "Tập $epName" else epName
                     this.season = seasonNum
@@ -184,18 +184,14 @@ class VSMOVProvider : MainAPI() {
         val results = data.split(";;")
             .filter { it.isNotBlank() }
             .amap { entry ->
-                val parts = entry.split("|", limit = 3)
-val serverName = parts.getOrNull(0)?.trim().takeUnless { it.isNullOrEmpty() } ?: "VSMOV"
-val masterUrl = parts.getOrNull(1)?.trim() ?: ""
-val embedUrl = parts.getOrNull(2)?.trim() ?: ""
+                val parts = entry.split("|", limit = 2)
+                val serverName = parts.getOrNull(0)?.trim().takeUnless { it.isNullOrEmpty() } ?: "VSMOV"
+                val embedUrl = parts.getOrNull(1)?.trim() ?: ""
 
-val checkKey = masterUrl.ifBlank { embedUrl }
-if (checkKey.isBlank() || !seenLinks.add(checkKey)) return@amap false
+                if (embedUrl.isBlank() || !seenLinks.add(embedUrl)) return@amap false
 
                 VSMOVExtractor.extractStream(
                     mainUrl = mainUrl,
-                    masterUrl = masterUrl,
-                    
                     sourceName = name,
                     embedUrl = embedUrl,
                     serverName = serverName,

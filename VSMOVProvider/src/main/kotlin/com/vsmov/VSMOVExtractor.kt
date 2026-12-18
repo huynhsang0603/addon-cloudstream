@@ -150,15 +150,14 @@ object VSMOVExtractor {
         val isExplicitMp4 = cleanUrl.contains(".mp4", ignoreCase = true)
         val linkType = if (isExplicitMp4) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
 
-        val streamOrigin = Regex("https?://[^/]+").find(cleanUrl)?.value
-            ?: Regex("https?://[^/]+").find(referer.trim())?.value
-            ?: "https://vsmov.com"
+                val embedOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
 
         val streamHeaders = mapOf(
             "User-Agent" to USER_AGENT,
             "Accept" to "*/*",
             "Accept-Language" to "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
-            "Origin" to streamOrigin,
+            "Origin" to embedOrigin,
+            "Referer" to referer.trim(),
             "Connection" to "keep-alive"
         )
 
@@ -169,7 +168,7 @@ object VSMOVExtractor {
                 url = cleanUrl,
                 type = linkType
             ) {
-                this.referer = ""
+                this.referer = referer.trim()
                 this.headers = streamHeaders
                 this.quality = Qualities.Unknown.value
             }

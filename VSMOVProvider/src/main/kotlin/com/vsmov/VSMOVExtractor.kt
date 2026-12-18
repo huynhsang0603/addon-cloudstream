@@ -21,8 +21,6 @@ object VSMOVExtractor {
         val cleanEmbed = embedUrl?.trim().orEmpty()
         if (!cleanEmbed.startsWith("http")) return false
 
-                      val cleanEmbed = embedUrl?.trim().orEmpty()
-        if (!cleanEmbed.startsWith("http")) return false
 
         // 1. Kiểm tra nhanh link master.m3u8 tự ghép (tối đa 2 giây)
         var validDirectM3u8 = ""

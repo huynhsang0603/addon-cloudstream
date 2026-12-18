@@ -43,7 +43,7 @@ object VSMOVExtractor {
         return try {
             var hasEmitted = false
 
-            // 2. ƯU TIÊN CHÍNH: Phát trực tiếp luồng master.m3u8 nếu kiểm tra hợp lệ
+            // 2. NGUỒN 1 (Bản gốc): Phát trực tiếp luồng master.m3u8 chất lượng gốc
             if (validDirectM3u8.startsWith("http")) {
                 emitLink(
                     sourceName = sourceName,
@@ -73,10 +73,7 @@ object VSMOVExtractor {
             } catch (_: Exception) {
             }
 
-            // Đã phát trực tiếp rồi thì dừng luôn, không mở WebViewResolver
-            if (hasEmitted) return true
-
-            // 4. DỰ PHÒNG: Mở WebViewResolver khi link ghép không hợp lệ hoặc từ domain lạ
+            // 4. NGUỒN 2 (Thêm mới): Luôn chạy thêm WebViewResolver để tạo nguồn dự phòng [WebView]
             val resolver = WebViewResolver(
                 interceptUrl = Regex("""(?:streamvsmov\.com/stream/[^"'\s]+/master\.m3u8|\.(?:m3u8|mp4|mpd)(?:\?|$))"""),
                 useOkhttp = false,
@@ -90,13 +87,15 @@ object VSMOVExtractor {
             ) {
                 emitLink(
                     sourceName = sourceName,
-                    serverName = "$serverName (Embed)",
+                    serverName = "$serverName [WebView]",
                     url = finalUrl,
                     referer = cleanEmbed,
                     callback = callback
                 )
                 return true
             }
+
+            if (hasEmitted) return true
 
             loadExtractor(cleanEmbed, "$mainUrl/", subtitleCallback, callback)
         } catch (e: Exception) {
@@ -150,14 +149,15 @@ object VSMOVExtractor {
         val isExplicitMp4 = cleanUrl.contains(".mp4", ignoreCase = true)
         val linkType = if (isExplicitMp4) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
 
-                val embedOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
+        val streamOrigin = Regex("https?://[^/]+").find(cleanUrl)?.value
+            ?: Regex("https?://[^/]+").find(referer.trim())?.value
+            ?: "https://vsmov.com"
 
         val streamHeaders = mapOf(
             "User-Agent" to USER_AGENT,
             "Accept" to "*/*",
             "Accept-Language" to "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
-            "Origin" to embedOrigin,
-            "Referer" to referer.trim(),
+            "Origin" to streamOrigin,
             "Connection" to "keep-alive"
         )
 
@@ -168,7 +168,7 @@ object VSMOVExtractor {
                 url = cleanUrl,
                 type = linkType
             ) {
-                this.referer = referer.trim()
+                this.referer = ""
                 this.headers = streamHeaders
                 this.quality = Qualities.Unknown.value
             }

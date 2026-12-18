@@ -21,7 +21,6 @@ object VSMOVExtractor {
         val cleanEmbed = embedUrl?.trim().orEmpty()
         if (!cleanEmbed.startsWith("http")) return false
 
-
         // 1. Kiểm tra nhanh link master.m3u8 tự ghép (tối đa 2 giây)
         var validDirectM3u8 = ""
         if (cleanEmbed.contains("https://streamvsmov.com")) {
@@ -56,24 +55,7 @@ object VSMOVExtractor {
                 hasEmitted = true
             }
 
-
-
-        return try {
-            var hasEmitted = false
-
-            // 1. ƯU TIÊN CHÍNH: Phát trực tiếp luồng master.m3u8 vừa chuyển đổi
-            if (directStreamUrl.startsWith("http")) {
-                emitLink(
-                    sourceName = sourceName,
-                    serverName = serverName,
-                    url = directStreamUrl,
-                    referer = cleanEmbed,
-                    callback = callback
-                )
-                hasEmitted = true
-            }
-
-            // 2. BÓC PHỤ ĐỀ (.vtt / .srt) TỪ TRANG /video/<id>
+            // 3. BÓC PHỤ ĐỀ (.vtt / .srt) TỪ TRANG /video/<id>
             val pageHeaders = mapOf(
                 "Referer" to "$mainUrl/",
                 "Origin" to mainUrl,
@@ -82,7 +64,7 @@ object VSMOVExtractor {
 
             try {
                 val embedHost = Regex("https?://[^/]+").find(cleanEmbed)?.value ?: mainUrl
-                val rawHtml = app.get(cleanEmbed, headers = pageHeaders, timeout = 6L).text
+                val rawHtml = app.get(cleanEmbed, headers = pageHeaders, timeout = 3L).text
                 if (rawHtml.isNotBlank()) {
                     val unpacked = JsUnpacker(rawHtml).unpack() ?: ""
                     val html = "$rawHtml\n$unpacked".replace("\\/", "/")
@@ -91,10 +73,10 @@ object VSMOVExtractor {
             } catch (_: Exception) {
             }
 
-            // Đã phát trực tiếp rồi thì dừng luôn, tuyệt đối không mở WebViewResolver
+            // Đã phát trực tiếp rồi thì dừng luôn, không mở WebViewResolver
             if (hasEmitted) return true
 
-            // 3. DỰ PHÒNG: Chỉ chạy WebViewResolver khi gặp domain lạ không tự đổi link được
+            // 4. DỰ PHÒNG: Mở WebViewResolver khi link ghép không hợp lệ hoặc từ domain lạ
             val resolver = WebViewResolver(
                 interceptUrl = Regex("""(?:streamvsmov\.com/stream/[^"'\s]+/master\.m3u8|\.(?:m3u8|mp4|mpd)(?:\?|$))"""),
                 useOkhttp = false,
@@ -131,7 +113,6 @@ object VSMOVExtractor {
         seenSubs: MutableSet<String>
     ) {
         val subRegex = Regex("""["']([^"'\s<>\\]+\.(?:vtt|srt)(?:\?[^"'\s<>\\]*)?)["']""", RegexOption.IGNORE_CASE)
-        // Giữ nguyên URL trang /video/<id> làm gốc để ghép đúng đường dẫn tương đối subtitle/vie_xxx.vtt
         val embedBase = referenceUrl.substringBefore("?").trimEnd('/')
 
         for (match in subRegex.findAll(content)) {

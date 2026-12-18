@@ -27,7 +27,7 @@ object VSMOVExtractor {
 
         val embedOrigin = Regex("https?://[^/]+").find(cleanEmbed)?.value ?: "https://vsmov.com"
 
-        // 1. Lấy link trực tiếp (ưu tiên masterUrl truyền vào, hoặc tự ghép từ /video/ -> /stream/)
+        // 1. Lấy link trực tiếp cho mọi subdomain (*.streamvsmov.com / *.vsmov.com)
         var validDirectM3u8 = masterUrl?.trim().orEmpty()
         if (!validDirectM3u8.startsWith("http") && cleanEmbed.contains("vsmov.com") && cleanEmbed.contains("/video/")) {
             val candidateUrl = cleanEmbed.substringBefore("?").trimEnd('/')

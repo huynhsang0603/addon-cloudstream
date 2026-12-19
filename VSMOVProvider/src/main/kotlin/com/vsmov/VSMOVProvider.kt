@@ -28,10 +28,13 @@ class VSMOVProvider : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val separator = if (request.data.contains("?")) "&" else "?"
-        val url = "${request.data}${separator}page=$page"
-        val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
-        val list = parseItemsFromJson(resText)
-
+        val url = "${request.data}${separator}page=$page&limit=12"
+        val resText = try {
+            app.get(url, headers = mapOf("Accept" to "application/json"), timeout = 8L).text
+        } catch (_: Exception) {
+            ""
+        }
+        val list = if (resText.isNotEmpty()) parseItemsFromJson(resText) else emptyList()
         return newHomePageResponse(HomePageList(request.name, list), hasNext = list.isNotEmpty())
     }
 
@@ -40,8 +43,12 @@ class VSMOVProvider : MainAPI() {
         if (cleanQuery.length < 3) return emptyList()
 
         val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
-        val url = "$mainUrl/api/tim-kiem?keyword=$encodedQuery&limit=10&page=1"
-        val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
+        val url = "$mainUrl/api/tim-kiem?keyword=$encodedQuery&limit=8&page=1"
+        val resText = try {
+            app.get(url, headers = mapOf("Accept" to "application/json"), timeout = 6L).text
+        } catch (_: Exception) {
+            return emptyList()
+        }
         return parseItemsFromJson(resText)
     }
 
@@ -50,29 +57,38 @@ class VSMOVProvider : MainAPI() {
         if (cleanQuery.isBlank()) return emptyList()
 
         val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
-        val url = "$mainUrl/api/tim-kiem?keyword=$encodedQuery&limit=20&page=1"
-        val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
+        val url = "$mainUrl/api/tim-kiem?keyword=$encodedQuery&limit=15&page=1"
+        val resText = try {
+            app.get(url, headers = mapOf("Accept" to "application/json"), timeout = 8L).text
+        } catch (_: Exception) {
+            return emptyList()
+        }
         return parseItemsFromJson(resText)
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val resText = app.get(url, headers = mapOf("Accept" to "application/json")).text
-        val movieSection = resText.substringBefore("\"episodes\"")
+        val resText = try {
+            app.get(url, headers = mapOf("Accept" to "application/json"), timeout = 10L).text
+        } catch (_: Exception) {
+            return null
+        }
+        if (resText.isBlank()) return null
+
+        val epSplitIdx = resText.indexOf("\"episodes\"")
+        val movieSection = if (epSplitIdx != -1) resText.substring(0, epSplitIdx) else resText
         val title = extractString(movieSection, "name") ?: return null
 
         val rawThumb = extractString(movieSection, "thumb_url")?.takeIf { it.startsWith("http") }
         val rawPoster = extractString(movieSection, "poster_url")?.takeIf { it.startsWith("http") }
 
         val verticalPoster = rawThumb ?: rawPoster
-        val horizontalBanner = rawPoster ?: rawThumb
+        val horizontalBanner = rawThumb ?: rawPoster
 
         val content = extractString(movieSection, "content")?.replace(Regex("<[^>]*>"), "")
         val type = extractString(movieSection, "type")
         val year = Regex("\"year\"\\s*:\\s*(\\d{4})").find(movieSection)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
-        val episodesSection = resText.substringAfter("\"episodes\"", "")
-        val serverRegex = Regex("\"server_name\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"\\s*,\\s*\"server_data\"\\s*:\\s*\\[(.*?)\\]")
-        val epObjectRegex = Regex("\\{([^{}]+)\\}")
+        val episodesSection = if (epSplitIdx != -1) resText.substring(epSplitIdx) else ""
 
         data class EpData(val server: String, val embed: String, val epThumb: String?)
 
@@ -80,20 +96,24 @@ class VSMOVProvider : MainAPI() {
         val thuyetMinhMap = LinkedHashMap<String, MutableList<EpData>>()
         val longTiengMap = LinkedHashMap<String, MutableList<EpData>>()
 
-        for (sMatch in serverRegex.findAll(episodesSection)) {
-            val rawServerName = decodeJsonString(sMatch.groupValues.getOrNull(1) ?: "")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-                .ifBlank { "Server" }
-            val lowerServer = rawServerName.lowercase()
+        val serverChunks = episodesSection.split("\"server_name\"").drop(1)
+        val epObjectRegex = Regex("\\{([^{}]+)\\}")
 
+        for (chunk in serverChunks) {
+            val rawServerName = decodeJsonString(
+                Regex("^\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"").find(chunk)?.groupValues?.getOrNull(1) ?: ""
+            ).replace(Regex("\\s+"), " ").trim().ifBlank { "Server" }
+
+            val lowerServer = rawServerName.lowercase()
             val targetMap = when {
                 lowerServer.contains("lồng tiếng") || lowerServer.contains("long tieng") -> longTiengMap
                 lowerServer.contains("thuyết minh") || lowerServer.contains("thuyet minh") -> thuyetMinhMap
                 else -> vietsubMap
             }
 
-            val serverDataPart = sMatch.groupValues.getOrNull(2) ?: ""
+            val dataStart = chunk.indexOf("\"server_data\"")
+            if (dataStart == -1) continue
+            val serverDataPart = chunk.substring(dataStart)
 
             for (epMatch in epObjectRegex.findAll(serverDataPart)) {
                 val epObj = epMatch.groupValues.getOrNull(1) ?: continue
@@ -101,17 +121,16 @@ class VSMOVProvider : MainAPI() {
                 if (epName.isBlank()) continue
 
                 val embedUrl = decodeJsonString(extractString(epObj, "link_embed") ?: "")
+                if (!embedUrl.startsWith("http")) continue
+
                 val epSpecificThumb = decodeJsonString(
                     extractString(epObj, "thumb_url") ?: extractString(epObj, "poster_url") ?: ""
                 )
 
-                if (embedUrl.startsWith("http")) {
-                    targetMap.getOrPut(epName) { mutableListOf() }
-                        .add(EpData(rawServerName, embedUrl, epSpecificThumb))
-                }
+                targetMap.getOrPut(epName) { mutableListOf() }
+                    .add(EpData(rawServerName, embedUrl, epSpecificThumb))
             }
         }
-
         fun buildEpisodesFromMap(
             map: LinkedHashMap<String, MutableList<EpData>>,
             seasonNum: Int
@@ -181,26 +200,27 @@ class VSMOVProvider : MainAPI() {
         val seenSubs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val seenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
-        val results = data.split(";;")
-            .filter { it.isNotBlank() }
-            .amap { entry ->
-                val parts = entry.split("|", limit = 2)
-                val serverName = parts.getOrNull(0)?.trim().takeUnless { it.isNullOrEmpty() } ?: "VSMOV"
-                val embedUrl = parts.getOrNull(1)?.trim() ?: ""
+        var anySuccess = false
+        for (entry in data.split(";;")) {
+            if (entry.isBlank()) continue
+            val parts = entry.split("|", limit = 2)
+            val serverName = parts.getOrNull(0)?.trim().takeUnless { it.isNullOrEmpty() } ?: "VSMOV"
+            val embedUrl = parts.getOrNull(1)?.trim() ?: ""
 
-                if (embedUrl.isBlank() || !seenLinks.add(embedUrl)) return@amap false
+            if (embedUrl.isBlank() || !seenLinks.add(embedUrl)) continue
 
-                VSMOVExtractor.extractStream(
-                    mainUrl = mainUrl,
-                    sourceName = name,
-                    embedUrl = embedUrl,
-                    serverName = serverName,
-                    subtitleCallback = subtitleCallback,
-                    callback = callback,
-                    seenSubs = seenSubs
-                )
-            }
+            val ok = VSMOVExtractor.extractStream(
+                mainUrl = mainUrl,
+                sourceName = name,
+                embedUrl = embedUrl,
+                serverName = serverName,
+                subtitleCallback = subtitleCallback,
+                callback = callback,
+                seenSubs = seenSubs
+            )
+            if (ok) anySuccess = true
+        }
 
-        return results.any { it }
+        return anySuccess
     }
 }

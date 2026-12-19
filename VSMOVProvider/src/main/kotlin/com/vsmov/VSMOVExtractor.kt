@@ -375,7 +375,8 @@ launch { handleClient(clientSock) }
         out.flush()
     }
     private fun serveSegment(sock: Socket, segUrl: String, referer: String, rangeHeader: String?) {
-        prefetchNextByPattern(segUrl, 1, referer)
+       updatePrefetch(segUrl, 1, referer)
+
 
         val cached = segmentCache.get(segUrl)
         if (cached != null) {

@@ -1,28 +1,25 @@
 package com.vsmov
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 
 import android.util.LruCache
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.BufferedReader
-import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
-
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -49,17 +46,12 @@ object VSMOVExtractor {
         var validDirectM3u8 = masterUrl?.trim().orEmpty()
         if (!validDirectM3u8.startsWith("http") && cleanEmbed.contains("vsmov.com") && cleanEmbed.contains("/video/")) {
             val candidateUrl = cleanEmbed.substringBefore("?").trimEnd('/')
-                .replaceFirst("/video/", "/stream/") + "/master.m3u8"
-            try {
-                val testRes = app.get(
-                    candidateUrl,
-                    headers = mapOf(
-                        "User-Agent" to USER_AGENT,
-                        "Origin" to embedOrigin,
-                        "Referer" to "$embedOrigin/"
-                    ),
-                    timeout = 4L
-                ).text
+    .replaceFirst("/video/", "/stream/") + "/master.m3u8"
+val testRes = app.get(
+    candidateUrl,
+    headers = mapOf("User-Agent" to USER_AGENT, "Origin" to embedOrigin, "Referer" to "$embedOrigin/"),
+    timeout = 5L
+).text
 
                 if (testRes.contains("#EXTM3U")) {
                     validDirectM3u8 = candidateUrl
@@ -71,7 +63,7 @@ object VSMOVExtractor {
         return try {
             var hasEmitted = false
 
-            // 2. NGUỒN 1: Tải đa luồng trực tiếp trên thiết bị
+            // 2. NGUỒN 1: Tải đa luồng trực tiếp trên điện thoại (Không qua Render)
             if (validDirectM3u8.startsWith("http")) {
                 emitLink(
                     sourceName = sourceName,
@@ -92,7 +84,7 @@ object VSMOVExtractor {
             )
 
             try {
-                val rawHtml = app.get(cleanEmbed, headers = pageHeaders, timeout = 3L).text
+                val rawHtml = app.get(cleanEmbed, headers = pageHeaders, timeout = 4L).text
                 if (rawHtml.isNotBlank()) {
                     val unpacked = JsUnpacker(rawHtml).unpack() ?: ""
                     val html = "$rawHtml\n$unpacked".replace("\\/", "/")
@@ -100,9 +92,6 @@ object VSMOVExtractor {
                 }
             } catch (_: Exception) {
             }
-
-            // Thoát ngay nếu đã có link trực tiếp, tránh đợi WebView 12 giây
-            if (hasEmitted) return true
 
             // 4. NGUỒN 2: WebView chạy trực tiếp dự phòng
             val resolver = WebViewResolver(
@@ -127,6 +116,8 @@ object VSMOVExtractor {
                 )
                 return true
             }
+
+            if (hasEmitted) return true
 
             loadExtractor(cleanEmbed, "$mainUrl/", subtitleCallback, callback)
         } catch (e: Exception) {
@@ -224,23 +215,23 @@ object LocalHlsPool {
 
     private val client: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 8
-            maxRequestsPerHost = 4
+            maxRequests = 6
+            maxRequestsPerHost = 3 // Giới hạn 3 kết nối để CPU TV 1GB không bị nghẽn
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(3, 30, TimeUnit.SECONDS))
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
-    private val segmentCache = object : LruCache<String, ByteArray>(16 * 1024 * 1024) {
+    // Bộ nhớ đệm RAM 12MB: đủ chứa 2-3 mảnh video mà không ép TV 1GB chạy dọn rác liên tục
+    private val segmentCache = object : LruCache<String, ByteArray>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size
     }
 
     private val jobs = ConcurrentHashMap<String, CompletableDeferred<ByteArray?>>()
-    private var prefetchJob: Job? = null
     private var serverSocket: ServerSocket? = null
     private var localPort: Int = 0
 
@@ -256,9 +247,8 @@ object LocalHlsPool {
         scope.launch {
             while (!socket.isClosed) {
                 try {
-                    val clientSock = socket.accept().apply { tcpNoDelay = true }
-launch { handleClient(clientSock) }
-
+                    val clientSock = socket.accept()
+                    launch { handleClient(clientSock) }
                 } catch (_: Exception) {
                     break
                 }
@@ -282,14 +272,6 @@ launch { handleClient(clientSock) }
                 val parts = requestLine.split(" ")
                 if (parts.size < 2) return
 
-                var rangeHeader: String? = null
-                var line: String?
-                while (reader.readLine().also { line = it } != null && line!!.isNotEmpty()) {
-                    if (line!!.startsWith("Range:", ignoreCase = true)) {
-                        rangeHeader = line!!.substringAfter(":").trim()
-                    }
-                }
-
                 val pathAndQuery = parts[1]
                 val queryStr = pathAndQuery.substringAfter("?", "")
                 val params = parseQuery(queryStr)
@@ -299,7 +281,7 @@ launch { handleClient(clientSock) }
                 if (pathAndQuery.startsWith("/m3u8")) {
                     serveM3u8(s, targetUrl, referer)
                 } else if (pathAndQuery.startsWith("/seg")) {
-                    serveSegment(s, targetUrl, referer, rangeHeader)
+                    serveSegment(s, targetUrl, referer)
                 }
             } catch (_: Exception) {
             }
@@ -324,6 +306,7 @@ launch { handleClient(clientSock) }
             if (line.isEmpty()) {
                 rawLine
             } else if (line.startsWith("#")) {
+                // Viết lại link khóa AES (#EXT-X-KEY) hoặc #EXT-X-MAP nếu có
                 val uriMatch = Regex("""URI="([^"]+)"""").find(rawLine)
                 if (uriMatch != null) {
                     val rawKey = uriMatch.groupValues[1]
@@ -353,15 +336,10 @@ launch { handleClient(clientSock) }
             }
         }
 
-                val firstTwo = segmentUrls.take(2)
-        cancelStalePrefetches(firstTwo.toSet())
-        prefetchJob?.cancel()
-        if (firstTwo.isNotEmpty()) {
-            prefetchJob = scope.launch {
-                firstTwo.forEach { launch { loadShared(it, referer) } }
-            }
+        // Tải trước đúng 2 phân đoạn đầu tiên để vào phim nhanh mà không ngốn RAM
+        if (segmentUrls.isNotEmpty()) {
+            prefetchList(segmentUrls.take(2), referer)
         }
-
 
         val outBytes = rewritten.toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 200 OK\r\n" +
@@ -374,115 +352,29 @@ launch { handleClient(clientSock) }
         out.write(outBytes)
         out.flush()
     }
-    private fun serveSegment(sock: Socket, segUrl: String, referer: String, rangeHeader: String?) {
-       updatePrefetch(segUrl, 1, referer)
 
+    private fun serveSegment(sock: Socket, segUrl: String, referer: String) {
+        // Kích hoạt tải ngầm tối đa 2 mảnh kế tiếp
+        prefetchNextByPattern(segUrl, 2, referer)
 
-        val cached = segmentCache.get(segUrl)
-        if (cached != null) {
-            writeCachedResponse(sock, cached, rangeHeader)
+        // Nếu mảnh này đang được prefetch tải dở, await() kết quả thay vì mở kết nối tải lại
+        val data = runBlocking { loadShared(segUrl, referer) }
+
+        if (data == null) {
+            sendEmpty(sock, 502)
             return
         }
 
-        val pendingJob = jobs[segUrl]
-        if (pendingJob != null) {
-            val data = runBlocking { pendingJob.await() }
-            if (data != null) {
-                writeCachedResponse(sock, data, rangeHeader)
-                return
-            }
-        }
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: video/mp2t\r\n" +
+            "Content-Length: ${data.size}\r\n" +
+            "Accept-Ranges: bytes\r\n" +
+            "Connection: close\r\n\r\n"
 
-        streamDirectAndCache(sock, segUrl, referer, rangeHeader)
-    }
-
-    private fun writeCachedResponse(sock: Socket, data: ByteArray, rangeHeader: String?) {
-        val total = data.size
-        val start = rangeHeader?.substringAfter("bytes=", "")?.substringBefore("-")?.toIntOrNull() ?: 0
-        val endReq = rangeHeader?.substringAfter("-", "")?.toIntOrNull()
-
-        if (start > 0 || endReq != null) {
-            val safeStart = start.coerceIn(0, (total - 1).coerceAtLeast(0))
-            val safeEnd = (endReq ?: (total - 1)).coerceIn(safeStart, (total - 1).coerceAtLeast(0))
-            val slice = data.copyOfRange(safeStart, safeEnd + 1)
-            val header = "HTTP/1.1 206 Partial Content\r\n" +
-                "Content-Type: video/mp2t\r\n" +
-                "Content-Range: bytes $safeStart-$safeEnd/$total\r\n" +
-                "Content-Length: ${slice.size}\r\n" +
-                "Accept-Ranges: bytes\r\n" +
-                "Connection: close\r\n\r\n"
-            val out = sock.getOutputStream()
-            out.write(header.toByteArray(Charsets.UTF_8))
-            out.write(slice)
-            out.flush()
-        } else {
-            val header = "HTTP/1.1 200 OK\r\n" +
-                "Content-Type: video/mp2t\r\n" +
-                "Content-Length: $total\r\n" +
-                "Accept-Ranges: bytes\r\n" +
-                "Connection: close\r\n\r\n"
-            val out = sock.getOutputStream()
-            out.write(header.toByteArray(Charsets.UTF_8))
-            out.write(data)
-            out.flush()
-        }
-    }
-
-    private fun streamDirectAndCache(sock: Socket, url: String, referer: String, rangeHeader: String?) {
-        try {
-                       val cleanOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
-            val reqBuilder = Request.Builder()
-                .url(url)
-                .header("User-Agent", UA)
-                .header("Accept", "*/*")
-                .header("Origin", cleanOrigin)
-                .header("Referer", "$cleanOrigin/")
-
-            if (!rangeHeader.isNullOrBlank()) {
-                reqBuilder.header("Range", rangeHeader)
-            }
-
-            client.newCall(reqBuilder.build()).execute().use { res ->
-                val body = res.body
-                if (!res.isSuccessful || body == null) {
-                    sendEmpty(sock, 502)
-                    return
-                }
-
-                val statusLine = if (res.code == 206) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n"
-                val contentLength = body.contentLength()
-                val contentRange = res.header("Content-Range")
-
-                val headerBuilder = StringBuilder(statusLine)
-                    .append("Content-Type: video/mp2t\r\n")
-                    .append("Accept-Ranges: bytes\r\n")
-                if (contentRange != null) headerBuilder.append("Content-Range: $contentRange\r\n")
-                if (contentLength >= 0) headerBuilder.append("Content-Length: $contentLength\r\n")
-                headerBuilder.append("Connection: close\r\n\r\n")
-
-                val out = sock.getOutputStream()
-                out.write(headerBuilder.toString().toByteArray(Charsets.UTF_8))
-                out.flush()
-
-                val canCache = rangeHeader.isNullOrBlank() && contentLength in 1..(8 * 1024 * 1024)
-                val cacheBuffer = if (canCache) ByteArrayOutputStream(contentLength.toInt()) else null
-
-                body.byteStream().use { input ->
-                    val buf = ByteArray(16384)
-                    var read: Int
-                    while (input.read(buf).also { read = it } != -1) {
-                        out.write(buf, 0, read)
-                        cacheBuffer?.write(buf, 0, read)
-                    }
-                    out.flush()
-                }
-
-                if (cacheBuffer != null) {
-                    segmentCache.put(url, cacheBuffer.toByteArray())
-                }
-            }
-        } catch (_: Exception) {
-        }
+        val out = sock.getOutputStream()
+        out.write(header.toByteArray(Charsets.UTF_8))
+        out.write(data)
+        out.flush()
     }
 
     private suspend fun loadShared(url: String, referer: String): ByteArray? {
@@ -503,35 +395,39 @@ launch { handleClient(clientSock) }
         }
     }
 
-       private fun updatePrefetch(activeUrl: String, count: Int, ref: String) {
-        val m = Regex("""(\d+)(\.(?:ts|png|jpg|m4s).*)$""", RegexOption.IGNORE_CASE).find(activeUrl) ?: return
-        val num = m.groupValues[1]
-        val next = (1..count).mapNotNull { i ->
-            num.toLongOrNull()?.let { "${activeUrl.substring(0, m.range.first)}${(it + i).toString().padStart(num.length, '0')}${m.groupValues[2]}" }
+    private fun prefetchNextByPattern(currentUrl: String, count: Int, referer: String) {
+        val match = Regex("""(\d+)(\.(?:ts|png|jpg).*)$""", RegexOption.IGNORE_CASE).find(currentUrl) ?: return
+        val numStr = match.groupValues[1]
+        val suffix = match.groupValues[2]
+        val prefix = currentUrl.substring(0, match.range.first)
+        val currentNum = numStr.toLongOrNull() ?: return
+
+        val nextUrls = (1..count).map { offset ->
+            val nextNumStr = (currentNum + offset).toString().padStart(numStr.length, '0')
+            "$prefix$nextNumStr$suffix"
         }
-        cancelStalePrefetches((next + activeUrl).toSet())
-        prefetchJob?.cancel()
-        prefetchJob = scope.launch { next.filter { segmentCache.get(it) == null && !jobs.containsKey(it) }.forEach { launch { loadShared(it, ref) } } }
+        prefetchList(nextUrls, referer)
     }
 
-    private fun cancelStalePrefetches(keepSet: Set<String>) {
-        for (call in client.dispatcher.runningCalls() + client.dispatcher.queuedCalls()) {
-            val callUrl = call.request().url.toString()
-            if (call.request().tag() == "prefetch" && callUrl !in keepSet) call.cancel()
+    private fun prefetchList(urls: List<String>, referer: String) {
+        for (url in urls) {
+            if (segmentCache.get(url) != null || jobs.containsKey(url)) continue
+            scope.launch {
+                loadShared(url, referer)
+            }
         }
     }
 
-
-        private fun fetchBytes(url: String, referer: String): ByteArray? {
+    private fun fetchBytes(url: String, referer: String): ByteArray? {
         return try {
             val cleanOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
+            val cleanReferer = "$cleanOrigin/"
             val req = Request.Builder()
                 .url(url)
-                .tag("prefetch")
                 .header("User-Agent", UA)
                 .header("Accept", "*/*")
                 .header("Origin", cleanOrigin)
-                .header("Referer", "$cleanOrigin/")
+                .header("Referer", cleanReferer)
                 .build()
 
             client.newCall(req).execute().use { res ->
@@ -541,7 +437,6 @@ launch { handleClient(clientSock) }
             null
         }
     }
-
 
     private fun parseQuery(query: String): Map<String, String> {
         if (query.isEmpty()) return emptyMap()
@@ -563,4 +458,3 @@ launch { handleClient(clientSock) }
         }
     }
 }
-

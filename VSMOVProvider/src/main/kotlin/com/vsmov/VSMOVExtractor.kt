@@ -425,13 +425,11 @@ launch { handleClient(clientSock) }
         try {
             val cleanOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
            val req = Request.Builder()
+             val reqBuilder = Request.Builder()
     .url(url)
-    .tag("prefetch")
     .header("User-Agent", UA)
-    .header("Accept", "*/*")
-    .header("Origin", cleanOrigin)
     .header("Referer", "$cleanOrigin/")
-    .build()
+
             if (!rangeHeader.isNullOrBlank()) {
                 reqBuilder.header("Range", rangeHeader)
             }

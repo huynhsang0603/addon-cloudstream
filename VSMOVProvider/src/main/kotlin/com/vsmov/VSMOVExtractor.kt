@@ -1,15 +1,29 @@
 package com.vsmov
 
+import android.util.LruCache
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 object VSMOVExtractor {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-
-    private const val RENDER_PROXY = "https://hsl-chong-lag.onrender.com/proxy"
 
     suspend fun extractStream(
         mainUrl: String,
@@ -51,14 +65,14 @@ object VSMOVExtractor {
         return try {
             var hasEmitted = false
 
-            // 2. NGUỒN 1: Hút đa luồng qua Render Singapore
+            // 2. NGUỒN 1: Tải đa luồng trực tiếp trên điện thoại (Không qua Render)
             if (validDirectM3u8.startsWith("http")) {
                 emitLink(
                     sourceName = sourceName,
-                    serverName = "$serverName [Render]",
+                    serverName = "$serverName [Đa luồng]",
                     url = validDirectM3u8,
                     referer = cleanEmbed,
-                    useRenderProxy = true,
+                    useLocalMulti = true,
                     callback = callback
                 )
                 hasEmitted = true
@@ -81,7 +95,7 @@ object VSMOVExtractor {
             } catch (_: Exception) {
             }
 
-            // 4. NGUỒN 2: WebView chạy trực tiếp, KHÔNG đi qua Render
+            // 4. NGUỒN 2: WebView chạy trực tiếp dự phòng
             val resolver = WebViewResolver(
                 interceptUrl = Regex("""(?:streamvsmov\.com/stream/[^"'\s]+/master\.m3u8|\.(?:m3u8|mp4|mpd)(?:\?|$))"""),
                 useOkhttp = false,
@@ -99,7 +113,7 @@ object VSMOVExtractor {
                     serverName = "$serverName [WebView]",
                     url = distinctWebViewUrl,
                     referer = cleanEmbed,
-                    useRenderProxy = false, // Không qua Render
+                    useLocalMulti = false,
                     callback = callback
                 )
                 return true
@@ -151,7 +165,7 @@ object VSMOVExtractor {
         serverName: String,
         url: String,
         referer: String,
-        useRenderProxy: Boolean,
+        useLocalMulti: Boolean,
         callback: (ExtractorLink) -> Unit
     ) {
         val cleanUrl = url.trim()
@@ -159,19 +173,15 @@ object VSMOVExtractor {
 
         val isExplicitMp4 = cleanUrl.contains(".mp4", ignoreCase = true)
         val linkType = if (isExplicitMp4) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
-
         val embedOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
 
-               val finalStreamUrl = if (useRenderProxy) {
-            val encU = URLEncoder.encode(cleanUrl, "UTF-8")
-            val encO = URLEncoder.encode(embedOrigin, "UTF-8")
-            val encR = URLEncoder.encode(referer.trim(), "UTF-8")
-            "$RENDER_PROXY?u=$encU&o=$encO&r=$encR&ext=.m3u8"
+        val finalStreamUrl = if (useLocalMulti && !isExplicitMp4) {
+            LocalHlsPool.wrapUrl(cleanUrl, referer.trim())
         } else {
             cleanUrl
         }
 
-        val streamHeaders = if (useRenderProxy) {
+        val streamHeaders = if (useLocalMulti && !isExplicitMp4) {
             mapOf("User-Agent" to USER_AGENT)
         } else {
             mapOf(
@@ -191,10 +201,240 @@ object VSMOVExtractor {
                 url = finalStreamUrl,
                 type = linkType
             ) {
-                this.referer = if (useRenderProxy) "" else referer.trim()
+                this.referer = if (useLocalMulti && !isExplicitMp4) "" else referer.trim()
                 this.headers = streamHeaders
                 this.quality = Qualities.Unknown.value
             }
         )
+    }
+}
+
+object LocalHlsPool {
+    private const val UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val client: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 16
+            maxRequestsPerHost = 6
+        }
+        OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(6, 30, TimeUnit.SECONDS))
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
+    // Bộ nhớ đệm RAM 16MB lưu các mảnh video đã tải trước
+    private val segmentCache = object : LruCache<String, ByteArray>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size
+    }
+
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    private var serverSocket: ServerSocket? = null
+    private var localPort: Int = 0
+
+    @Synchronized
+    private fun ensureStarted(): Int {
+        if (serverSocket != null && !serverSocket!!.isClosed && localPort > 0) {
+            return localPort
+        }
+        val socket = ServerSocket(0)
+        serverSocket = socket
+        localPort = socket.localPort
+
+        scope.launch {
+            while (!socket.isClosed) {
+                try {
+                    val clientSock = socket.accept()
+                    launch { handleClient(clientSock) }
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        }
+        return localPort
+    }
+
+    fun wrapUrl(m3u8Url: String, referer: String): String {
+        val port = ensureStarted()
+        val encU = URLEncoder.encode(m3u8Url, "UTF-8")
+        val encR = URLEncoder.encode(referer, "UTF-8")
+        return "http://127.0.0.1:$port/m3u8?u=$encU&r=$encR"
+    }
+
+    private fun handleClient(sock: Socket) {
+        sock.use { s ->
+            try {
+                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                val requestLine = reader.readLine() ?: return
+                val parts = requestLine.split(" ")
+                if (parts.size < 2) return
+
+                val pathAndQuery = parts[1]
+                val queryStr = pathAndQuery.substringAfter("?", "")
+                val params = parseQuery(queryStr)
+                val targetUrl = params["u"] ?: return
+                val referer = params["r"] ?: "https://vsmov.com"
+
+                if (pathAndQuery.startsWith("/m3u8")) {
+                    serveM3u8(s, targetUrl, referer)
+                } else if (pathAndQuery.startsWith("/seg")) {
+                    serveSegment(s, targetUrl, referer)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun serveM3u8(sock: Socket, m3u8Url: String, referer: String) {
+        val bytes = fetchBytes(m3u8Url, referer)
+        if (bytes == null) {
+            sendEmpty(sock, 502)
+            return
+        }
+
+        val text = String(bytes, Charsets.UTF_8)
+        val baseUrl = m3u8Url.substringBeforeLast("/") + "/"
+        val originUrl = Regex("https?://[^/]+").find(m3u8Url)?.value ?: ""
+        val encR = URLEncoder.encode(referer, "UTF-8")
+        val segmentUrls = mutableListOf<String>()
+
+        val rewritten = text.lines().joinToString("\n") { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#")) {
+                rawLine
+            } else {
+                val absUrl = when {
+                    line.startsWith("http", ignoreCase = true) -> line
+                    line.startsWith("/") -> "$originUrl$line"
+                    else -> "$baseUrl$line"
+                }
+                val encU = URLEncoder.encode(absUrl, "UTF-8")
+                if (absUrl.contains(".m3u8", ignoreCase = true)) {
+                    "http://127.0.0.1:$localPort/m3u8?u=$encU&r=$encR"
+                } else {
+                    segmentUrls.add(absUrl)
+                    "http://127.0.0.1:$localPort/seg?u=$encU&r=$encR"
+                }
+            }
+        }
+
+        // Mở ngay 4 luồng tải trước 4 phân đoạn đầu tiên
+        if (segmentUrls.isNotEmpty()) {
+            prefetchList(segmentUrls.take(3), referer)
+        }
+
+        val outBytes = rewritten.toByteArray(Charsets.UTF_8)
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/vnd.apple.mpegurl\r\n" +
+            "Content-Length: ${outBytes.size}\r\n" +
+            "Connection: close\r\n\r\n"
+
+        val out = sock.getOutputStream()
+        out.write(header.toByteArray(Charsets.UTF_8))
+        out.write(outBytes)
+        out.flush()
+    }
+
+    private fun serveSegment(sock: Socket, segUrl: String, referer: String) {
+        // Kích hoạt 4 luồng tải ngầm các mảnh kế tiếp
+        prefetchNextByPattern(segUrl, 3, referer)
+
+        var data = segmentCache.get(segUrl)
+        if (data == null) {
+            data = fetchBytes(segUrl, referer)
+            if (data != null) {
+                segmentCache.put(segUrl, data)
+            }
+        }
+
+        if (data == null) {
+            sendEmpty(sock, 502)
+            return
+        }
+
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: video/mp2t\r\n" +
+            "Content-Length: ${data.size}\r\n" +
+            "Accept-Ranges: bytes\r\n" +
+            "Connection: close\r\n\r\n"
+
+        val out = sock.getOutputStream()
+        out.write(header.toByteArray(Charsets.UTF_8))
+        out.write(data)
+        out.flush()
+    }
+
+    private fun prefetchNextByPattern(currentUrl: String, count: Int, referer: String) {
+        val match = Regex("""(\d+)(\.(?:ts|png|jpg).*)$""", RegexOption.IGNORE_CASE).find(currentUrl) ?: return
+        val numStr = match.groupValues[1]
+        val suffix = match.groupValues[2]
+        val prefix = currentUrl.substring(0, match.range.first)
+        val currentNum = numStr.toLongOrNull() ?: return
+
+        val nextUrls = (1..count).map { offset ->
+            val nextNumStr = (currentNum + offset).toString().padStart(numStr.length, '0')
+            "$prefix$nextNumStr$suffix"
+        }
+        prefetchList(nextUrls, referer)
+    }
+
+    private fun prefetchList(urls: List<String>, referer: String) {
+        for (url in urls) {
+            if (segmentCache.get(url) != null || !inFlight.add(url)) continue
+            scope.launch {
+                try {
+                    val data = fetchBytes(url, referer)
+                    if (data != null) {
+                        segmentCache.put(url, data)
+                    }
+                } finally {
+                    inFlight.remove(url)
+                }
+            }
+        }
+    }
+
+    private fun fetchBytes(url: String, referer: String): ByteArray? {
+        return try {
+            val origin = Regex("https?://[^/]+").find(referer)?.value ?: "https://vsmov.com"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Accept", "*/*")
+                .header("Origin", origin)
+                .header("Referer", referer)
+                .build()
+
+            client.newCall(req).execute().use { res ->
+                if (res.isSuccessful) res.body?.bytes() else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseQuery(query: String): Map<String, String> {
+        if (query.isEmpty()) return emptyMap()
+        return query.split("&").mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx > 0) {
+                val k = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
+                val v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                k to v
+            } else null
+        }.toMap()
+    }
+
+    private fun sendEmpty(sock: Socket, code: Int) {
+        try {
+            val resp = "HTTP/1.1 $code Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            sock.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+        } catch (_: Exception) {
+        }
     }
 }

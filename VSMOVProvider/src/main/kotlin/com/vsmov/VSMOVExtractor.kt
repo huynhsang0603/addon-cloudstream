@@ -4,13 +4,7 @@ import android.util.LruCache
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -22,13 +16,12 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
-
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object VSMOVExtractor {
     private const val USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 9; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     suspend fun extractStream(
         mainUrl: String,
@@ -43,26 +36,24 @@ object VSMOVExtractor {
         val cleanEmbed = embedUrl?.trim().orEmpty()
         if (!cleanEmbed.startsWith("http")) return false
 
-        val embedOrigin = Regex("https?://[^/]+").find(cleanEmbed)?.value ?: "https://vsmov.com"
+        val embedOrigin = extractOrigin(cleanEmbed)
 
-        // 1. Lấy link trực tiếp cho mọi subdomain (*.streamvsmov.com / *.vsmov.com)
         var validDirectM3u8 = masterUrl?.trim().orEmpty()
         if (!validDirectM3u8.startsWith("http") && cleanEmbed.contains("vsmov.com") && cleanEmbed.contains("/video/")) {
             val candidateUrl = cleanEmbed.substringBefore("?").trimEnd('/')
                 .replaceFirst("/video/", "/stream/") + "/master.m3u8"
             try {
-                val testRes = app.get(
+                val res = app.get(
                     candidateUrl,
                     headers = mapOf(
                         "User-Agent" to USER_AGENT,
                         "Origin" to embedOrigin,
-                        "Referer" to "$embedOrigin/"
+                        "Referer" to cleanEmbed
                     ),
-                    timeout = 4L
-                ).text
-
-                if (testRes.contains("#EXTM3U")) {
-                    validDirectM3u8 = candidateUrl
+                    timeout = 5L
+                )
+                if (res.code == 200 && res.text.contains("#EXTM3U")) {
+                    validDirectM3u8 = res.url.takeIf { it.startsWith("http") } ?: candidateUrl
                 }
             } catch (_: Exception) {
             }
@@ -71,20 +62,26 @@ object VSMOVExtractor {
         return try {
             var hasEmitted = false
 
-            // 2. NGUỒN 1: Tải đa luồng trực tiếp trên thiết bị
             if (validDirectM3u8.startsWith("http")) {
                 emitLink(
                     sourceName = sourceName,
-                    serverName = "$serverName [Đa luồng]",
+                    serverName = "$serverName [Proxy Tối Ưu]",
                     url = validDirectM3u8,
                     referer = cleanEmbed,
                     useLocalMulti = true,
                     callback = callback
                 )
+                emitLink(
+                    sourceName = sourceName,
+                    serverName = "$serverName [Gốc]",
+                    url = validDirectM3u8,
+                    referer = cleanEmbed,
+                    useLocalMulti = false,
+                    callback = callback
+                )
                 hasEmitted = true
             }
 
-            // 3. BÓC PHỤ ĐỀ (.vtt / .srt) TỪ TRANG NHÚNG
             val pageHeaders = mapOf(
                 "Referer" to "$mainUrl/",
                 "Origin" to mainUrl,
@@ -92,23 +89,29 @@ object VSMOVExtractor {
             )
 
             try {
-                val rawHtml = app.get(cleanEmbed, headers = pageHeaders, timeout = 3L).text
-                if (rawHtml.isNotBlank()) {
-                    val unpacked = JsUnpacker(rawHtml).unpack() ?: ""
-                    val html = "$rawHtml\n$unpacked".replace("\\/", "/")
-                    extractSubtitlesFromText(html, cleanEmbed, embedOrigin, subtitleCallback, seenSubs)
+                val rawHtml = app.get(cleanEmbed, headers = pageHeaders, timeout = 4L).text
+                if (rawHtml.isNotBlank() && rawHtml.length < 300_000) {
+                    val unpacked = if (rawHtml.contains("eval(function(p,a,c,k,e,d)")) {
+                        JsUnpacker(rawHtml).unpack() ?: ""
+                    } else ""
+                    val combined = if (unpacked.isNotEmpty()) "$rawHtml\n$unpacked" else rawHtml
+                    extractSubtitlesFromText(
+                        combined.replace("\\/", "/"),
+                        cleanEmbed,
+                        embedOrigin,
+                        subtitleCallback,
+                        seenSubs
+                    )
                 }
             } catch (_: Exception) {
             }
 
-            // Thoát ngay nếu đã có link trực tiếp, tránh đợi WebView 12 giây
             if (hasEmitted) return true
 
-            // 4. NGUỒN 2: WebView chạy trực tiếp dự phòng
             val resolver = WebViewResolver(
                 interceptUrl = Regex("""(?:streamvsmov\.com/stream/[^"'\s]+/master\.m3u8|\.(?:m3u8|mp4|mpd)(?:\?|$))"""),
                 useOkhttp = false,
-                timeout = 12_000L
+                timeout = 10_000L
             )
             val response = app.get(cleanEmbed, headers = pageHeaders, interceptor = resolver)
             val finalUrl = response.url
@@ -116,13 +119,12 @@ object VSMOVExtractor {
             if (finalUrl.isNotBlank() && finalUrl != cleanEmbed &&
                 (finalUrl.contains(".m3u8", true) || finalUrl.contains(".mp4", true) || finalUrl.contains(".mpd", true))
             ) {
-                val distinctWebViewUrl = if (finalUrl.contains("#")) finalUrl else "$finalUrl#webview"
                 emitLink(
                     sourceName = sourceName,
-                    serverName = "$serverName [WebView]",
-                    url = distinctWebViewUrl,
+                    serverName = "$serverName [Proxy]",
+                    url = finalUrl,
                     referer = cleanEmbed,
-                    useLocalMulti = false,
+                    useLocalMulti = !finalUrl.contains(".mp4", true),
                     callback = callback
                 )
                 return true
@@ -130,9 +132,15 @@ object VSMOVExtractor {
 
             loadExtractor(cleanEmbed, "$mainUrl/", subtitleCallback, callback)
         } catch (e: Exception) {
-            e.printStackTrace()
             false
         }
+    }
+
+    private fun extractOrigin(url: String): String {
+        val schemeEnd = url.indexOf("://")
+        if (schemeEnd == -1) return "https://vsmov.com"
+        val pathStart = url.indexOf('/', schemeEnd + 3)
+        return if (pathStart == -1) url else url.substring(0, pathStart)
     }
 
     private suspend fun extractSubtitlesFromText(
@@ -154,12 +162,11 @@ object VSMOVExtractor {
                 else -> "$embedBase/$rawPath"
             }
 
-            val isNew = synchronized(seenSubs) { seenSubs.add(subUrl) }
-            if (isNew) {
+            if (synchronized(seenSubs) { seenSubs.add(subUrl) }) {
                 val langName = when {
-                    subUrl.contains("eng", ignoreCase = true) || subUrl.contains("_en", ignoreCase = true) -> "English"
-                    subUrl.contains("chi", ignoreCase = true) || subUrl.contains("zh", ignoreCase = true) -> "Tiếng Trung"
-                    subUrl.contains("kor", ignoreCase = true) || subUrl.contains("_ko", ignoreCase = true) -> "Tiếng Hàn"
+                    subUrl.contains("eng", true) || subUrl.contains("_en", true) -> "English"
+                    subUrl.contains("chi", true) || subUrl.contains("zh", true) -> "Tiếng Trung"
+                    subUrl.contains("kor", true) || subUrl.contains("_ko", true) -> "Tiếng Hàn"
                     else -> "Tiếng Việt"
                 }
                 subtitleCallback.invoke(newSubtitleFile(lang = langName, url = subUrl))
@@ -180,7 +187,7 @@ object VSMOVExtractor {
 
         val isExplicitMp4 = cleanUrl.contains(".mp4", ignoreCase = true)
         val linkType = if (isExplicitMp4) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
-        val embedOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
+        val embedOrigin = extractOrigin(referer.trim())
 
         val finalStreamUrl = if (useLocalMulti && !isExplicitMp4) {
             LocalHlsPool.wrapUrl(cleanUrl, referer.trim())
@@ -194,10 +201,8 @@ object VSMOVExtractor {
             mapOf(
                 "User-Agent" to USER_AGENT,
                 "Accept" to "*/*",
-                "Accept-Language" to "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
                 "Origin" to embedOrigin,
-                "Referer" to referer.trim(),
-                "Connection" to "keep-alive"
+                "Referer" to referer.trim()
             )
         }
 
@@ -218,24 +223,30 @@ object VSMOVExtractor {
 
 object LocalHlsPool {
     private const val UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 9; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+    private const val MAX_RAM_CACHE_BYTES = 2 * 1024 * 1024 + 512 * 1024
+    private const val MAX_SINGLE_SEG_CACHE = 1536 * 1024
+    private const val MIN_SPLIT_SIZE = 300 * 1024
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val client: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 8
+            maxRequests = 6
             maxRequestsPerHost = 4
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(3, 20, TimeUnit.SECONDS))
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
-    private val segmentCache = object : LruCache<String, ByteArray>(4 * 1024 * 1024) {
+    private val segmentCache = object : LruCache<String, ByteArray>(MAX_RAM_CACHE_BYTES) {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size
     }
 
@@ -256,9 +267,11 @@ object LocalHlsPool {
         scope.launch {
             while (!socket.isClosed) {
                 try {
-                    val clientSock = socket.accept().apply { tcpNoDelay = true }
-launch { handleClient(clientSock) }
-
+                    val clientSock = socket.accept().apply {
+                        tcpNoDelay = true
+                        soTimeout = 15_000
+                    }
+                    launch { handleClient(clientSock) }
                 } catch (_: Exception) {
                     break
                 }
@@ -277,7 +290,7 @@ launch { handleClient(clientSock) }
     private fun handleClient(sock: Socket) {
         sock.use { s ->
             try {
-                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                val reader = BufferedReader(InputStreamReader(s.getInputStream()), 2048)
                 val requestLine = reader.readLine() ?: return
                 val parts = requestLine.split(" ")
                 if (parts.size < 2) return
@@ -307,15 +320,21 @@ launch { handleClient(clientSock) }
     }
 
     private fun serveM3u8(sock: Socket, m3u8Url: String, referer: String) {
-        val bytes = fetchBytes(m3u8Url, referer)
-        if (bytes == null) {
+        val fetched = fetchWithFinalUrl(m3u8Url, referer, retries = 2)
+        if (fetched == null) {
             sendEmpty(sock, 502)
             return
         }
 
+        val (bytes, actualUrl) = fetched
         val text = String(bytes, Charsets.UTF_8)
-        val baseUrl = m3u8Url.substringBeforeLast("/") + "/"
-        val originUrl = Regex("https?://[^/]+").find(m3u8Url)?.value ?: ""
+        if (!text.contains("#EXTM3U")) {
+            sendEmpty(sock, 502)
+            return
+        }
+
+        val baseUrl = actualUrl.substringBeforeLast("/") + "/"
+        val originUrl = extractOrigin(actualUrl)
         val encR = URLEncoder.encode(referer, "UTF-8")
         val segmentUrls = mutableListOf<String>()
 
@@ -324,25 +343,18 @@ launch { handleClient(clientSock) }
             if (line.isEmpty()) {
                 rawLine
             } else if (line.startsWith("#")) {
-                val uriMatch = Regex("""URI="([^"]+)"""").find(rawLine)
-                if (uriMatch != null) {
-                    val rawKey = uriMatch.groupValues[1]
-                    val absKey = when {
-                        rawKey.startsWith("http", ignoreCase = true) -> rawKey
-                        rawKey.startsWith("/") -> "$originUrl$rawKey"
-                        else -> "$baseUrl$rawKey"
-                    }
-                    val proxiedKey = "http://127.0.0.1:$localPort/seg?u=${URLEncoder.encode(absKey, "UTF-8")}&r=$encR"
-                    rawLine.replace(uriMatch.value, """URI="$proxiedKey"""")
-                } else {
-                    rawLine
-                }
+                val uriIdx = rawLine.indexOf("URI=\"")
+                if (uriIdx != -1) {
+                    val endIdx = rawLine.indexOf('"', uriIdx + 5)
+                    if (endIdx != -1) {
+                        val rawKey = rawLine.substring(uriIdx + 5, endIdx)
+                        val absKey = resolveUrl(rawKey, baseUrl, originUrl)
+                        val proxiedKey = "http://127.0.0.1:$localPort/seg?u=${URLEncoder.encode(absKey, "UTF-8")}&r=$encR"
+                        rawLine.substring(0, uriIdx + 5) + proxiedKey + rawLine.substring(endIdx)
+                    } else rawLine
+                } else rawLine
             } else {
-                val absUrl = when {
-                    line.startsWith("http", ignoreCase = true) -> line
-                    line.startsWith("/") -> "$originUrl$line"
-                    else -> "$baseUrl$line"
-                }
+                val absUrl = resolveUrl(line, baseUrl, originUrl)
                 val encU = URLEncoder.encode(absUrl, "UTF-8")
                 if (absUrl.contains(".m3u8", ignoreCase = true)) {
                     "http://127.0.0.1:$localPort/m3u8?u=$encU&r=$encR"
@@ -353,15 +365,14 @@ launch { handleClient(clientSock) }
             }
         }
 
-                val firstTwo = segmentUrls.take(2)
-        cancelStalePrefetches(firstTwo.toSet())
+        val firstOne = segmentUrls.take(1)
+        cancelStalePrefetches(firstOne.toSet())
         prefetchJob?.cancel()
-        if (firstTwo.isNotEmpty()) {
+        if (firstOne.isNotEmpty()) {
             prefetchJob = scope.launch {
-                firstTwo.forEach { launch { loadShared(it, referer) } }
+                loadShared(firstOne[0], referer)
             }
         }
-
 
         val outBytes = rewritten.toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 200 OK\r\n" +
@@ -374,9 +385,18 @@ launch { handleClient(clientSock) }
         out.write(outBytes)
         out.flush()
     }
-    private fun serveSegment(sock: Socket, segUrl: String, referer: String, rangeHeader: String?) {
-       updatePrefetch(segUrl, 1, referer)
 
+    private fun resolveUrl(path: String, baseUrl: String, originUrl: String): String {
+        return when {
+            path.startsWith("http", ignoreCase = true) -> path
+            path.startsWith("//") -> "https:$path"
+            path.startsWith("/") -> "$originUrl$path"
+            else -> "$baseUrl$path"
+        }
+    }
+
+    private fun serveSegment(sock: Socket, segUrl: String, referer: String, rangeHeader: String?) {
+        updatePrefetch(segUrl, 1, referer)
 
         val cached = segmentCache.get(segUrl)
         if (cached != null) {
@@ -386,180 +406,300 @@ launch { handleClient(clientSock) }
 
         val pendingJob = jobs[segUrl]
         if (pendingJob != null) {
-            val data = runBlocking { pendingJob.await() }
+            val data = runBlocking { withTimeoutOrNull(8000) { pendingJob.await() } }
             if (data != null) {
                 writeCachedResponse(sock, data, rangeHeader)
                 return
             }
         }
 
-        streamDirectAndCache(sock, segUrl, referer, rangeHeader)
-    }
+        if (rangeHeader.isNullOrBlank()) {
+            val multiData = runBlocking { loadShared(segUrl, referer) }
+            if (multiData != null) {
+                writeCachedResponse(sock, multiData, null)
+                return
+            }
+        }
 
+        streamDirectFallback(sock, segUrl, referer, rangeHeader)
+    }
     private fun writeCachedResponse(sock: Socket, data: ByteArray, rangeHeader: String?) {
         val total = data.size
         val start = rangeHeader?.substringAfter("bytes=", "")?.substringBefore("-")?.toIntOrNull() ?: 0
         val endReq = rangeHeader?.substringAfter("-", "")?.toIntOrNull()
 
+        val out = sock.getOutputStream()
         if (start > 0 || endReq != null) {
             val safeStart = start.coerceIn(0, (total - 1).coerceAtLeast(0))
             val safeEnd = (endReq ?: (total - 1)).coerceIn(safeStart, (total - 1).coerceAtLeast(0))
-            val slice = data.copyOfRange(safeStart, safeEnd + 1)
+            val length = safeEnd - safeStart + 1
             val header = "HTTP/1.1 206 Partial Content\r\n" +
                 "Content-Type: video/mp2t\r\n" +
                 "Content-Range: bytes $safeStart-$safeEnd/$total\r\n" +
-                "Content-Length: ${slice.size}\r\n" +
+                "Content-Length: $length\r\n" +
                 "Accept-Ranges: bytes\r\n" +
                 "Connection: close\r\n\r\n"
-            val out = sock.getOutputStream()
             out.write(header.toByteArray(Charsets.UTF_8))
-            out.write(slice)
-            out.flush()
+            out.write(data, safeStart, length)
         } else {
             val header = "HTTP/1.1 200 OK\r\n" +
                 "Content-Type: video/mp2t\r\n" +
                 "Content-Length: $total\r\n" +
                 "Accept-Ranges: bytes\r\n" +
                 "Connection: close\r\n\r\n"
-            val out = sock.getOutputStream()
             out.write(header.toByteArray(Charsets.UTF_8))
             out.write(data)
-            out.flush()
         }
+        out.flush()
     }
 
-    private fun streamDirectAndCache(sock: Socket, url: String, referer: String, rangeHeader: String?) {
+    private suspend fun downloadSegmentMultiRange(url: String, referer: String): ByteArray? = coroutineScope {
+        val origin = extractOrigin(referer)
         try {
-                       val cleanOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
-            val reqBuilder = Request.Builder()
+            val probeReq = Request.Builder()
                 .url(url)
+                .tag("active")
                 .header("User-Agent", UA)
-                .header("Accept", "*/*")
-                .header("Origin", cleanOrigin)
-                .header("Referer", "$cleanOrigin/")
+                .header("Origin", origin)
+                .header("Referer", referer)
+                .header("Range", "bytes=0-0")
+                .build()
 
-            if (!rangeHeader.isNullOrBlank()) {
-                reqBuilder.header("Range", rangeHeader)
+            var totalSize = -1
+            var supportsRange = false
+
+            client.newCall(probeReq).execute().use { res ->
+                if (res.code == 206) {
+                    val cr = res.header("Content-Range")
+                    totalSize = cr?.substringAfterLast("/")?.toIntOrNull() ?: -1
+                    supportsRange = totalSize > 0
+                } else if (res.isSuccessful) {
+                    val len = res.body?.contentLength()?.toInt() ?: -1
+                    if (len in 1..MAX_SINGLE_SEG_CACHE) {
+                        return@coroutineScope res.body?.bytes()
+                    }
+                    return@coroutineScope null
+                }
             }
 
-            client.newCall(reqBuilder.build()).execute().use { res ->
-                val body = res.body
-                if (!res.isSuccessful || body == null) {
-                    sendEmpty(sock, 502)
-                    return
+            if (supportsRange && totalSize in MIN_SPLIT_SIZE..MAX_SINGLE_SEG_CACHE) {
+                val mid = totalSize / 2
+                val part1Deferred = async(Dispatchers.IO) {
+                    fetchRangePart(url, referer, origin, 0, mid - 1)
+                }
+                val part2Deferred = async(Dispatchers.IO) {
+                    fetchRangePart(url, referer, origin, mid, totalSize - 1)
                 }
 
-                val statusLine = if (res.code == 206) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n"
-                val contentLength = body.contentLength()
-                val contentRange = res.header("Content-Range")
+                val p1 = part1Deferred.await()
+                val p2 = part2Deferred.await()
 
-                val headerBuilder = StringBuilder(statusLine)
-                    .append("Content-Type: video/mp2t\r\n")
-                    .append("Accept-Ranges: bytes\r\n")
-                if (contentRange != null) headerBuilder.append("Content-Range: $contentRange\r\n")
-                if (contentLength >= 0) headerBuilder.append("Content-Length: $contentLength\r\n")
-                headerBuilder.append("Connection: close\r\n\r\n")
-
-                val out = sock.getOutputStream()
-                out.write(headerBuilder.toString().toByteArray(Charsets.UTF_8))
-                out.flush()
-
-                val canCache = rangeHeader.isNullOrBlank() && contentLength in 1..(8 * 1024 * 1024)
-                val cacheBuffer = if (canCache) ByteArrayOutputStream(contentLength.toInt()) else null
-
-                body.byteStream().use { input ->
-                    val buf = ByteArray(16384)
-                    var read: Int
-                    while (input.read(buf).also { read = it } != -1) {
-                        out.write(buf, 0, read)
-                        cacheBuffer?.write(buf, 0, read)
-                    }
-                    out.flush()
-                }
-
-                if (cacheBuffer != null) {
-                    segmentCache.put(url, cacheBuffer.toByteArray())
+                if (p1 != null && p2 != null && (p1.size + p2.size) == totalSize) {
+                    val merged = ByteArray(totalSize)
+                    System.arraycopy(p1, 0, merged, 0, p1.size)
+                    System.arraycopy(p2, 0, merged, p1.size, p2.size)
+                    return@coroutineScope merged
                 }
             }
         } catch (_: Exception) {
         }
+
+        return@coroutineScope fetchWithFinalUrl(url, referer, retries = 2)?.first
     }
 
-    private suspend fun loadShared(url: String, referer: String): ByteArray? {
+    private fun fetchRangePart(url: String, referer: String, origin: String, start: Int, end: Int): ByteArray? {
+        for (attempt in 0..1) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .tag("active")
+                    .header("User-Agent", UA)
+                    .header("Origin", origin)
+                    .header("Referer", referer)
+                    .header("Range", "bytes=$start-$end")
+                    .build()
+
+                client.newCall(req).execute().use { res ->
+                    if (res.code == 206 || res.isSuccessful) {
+                        return res.body?.bytes()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    private fun streamDirectFallback(sock: Socket, url: String, referer: String, rangeHeader: String?) {
+        val origin = extractOrigin(referer)
+        for (attempt in 0..1) {
+            try {
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .tag("active")
+                    .header("User-Agent", UA)
+                    .header("Accept", "*/*")
+                    .header("Origin", origin)
+                    .header("Referer", referer)
+
+                if (!rangeHeader.isNullOrBlank()) {
+                    reqBuilder.header("Range", rangeHeader)
+                }
+
+                client.newCall(reqBuilder.build()).execute().use { res ->
+                    val body = res.body
+                    if (!res.isSuccessful || body == null) {
+                        if (attempt == 1) sendEmpty(sock, 502)
+                        return@use
+                    }
+
+                    val statusLine = if (res.code == 206) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n"
+                    val contentLength = body.contentLength()
+                    val contentRange = res.header("Content-Range")
+
+                    val headerBuilder = StringBuilder(statusLine)
+                        .append("Content-Type: video/mp2t\r\n")
+                        .append("Accept-Ranges: bytes\r\n")
+                    if (contentRange != null) headerBuilder.append("Content-Range: $contentRange\r\n")
+                    if (contentLength >= 0) headerBuilder.append("Content-Length: $contentLength\r\n")
+                    headerBuilder.append("Connection: close\r\n\r\n")
+
+                    val out = sock.getOutputStream()
+                    out.write(headerBuilder.toString().toByteArray(Charsets.UTF_8))
+                    out.flush()
+
+                    val canCache = rangeHeader.isNullOrBlank() && contentLength in 1..MAX_SINGLE_SEG_CACHE
+                    val cacheBuffer = if (canCache) ByteArrayOutputStream(contentLength.toInt()) else null
+
+                    body.byteStream().use { input ->
+                        val buf = ByteArray(16384)
+                        var read: Int
+                        while (input.read(buf).also { read = it } != -1) {
+                            out.write(buf, 0, read)
+                            cacheBuffer?.write(buf, 0, read)
+                        }
+                        out.flush()
+                    }
+
+                    if (cacheBuffer != null) {
+                        segmentCache.put(url, cacheBuffer.toByteArray())
+                    }
+                    return
+                }
+            } catch (_: Exception) {
+                if (attempt == 1) sendEmpty(sock, 502)
+            }
+        }
+    }
+
+        private suspend fun loadShared(url: String, referer: String): ByteArray? {
         segmentCache.get(url)?.let { return it }
         val newDeferred = CompletableDeferred<ByteArray?>()
         jobs.putIfAbsent(url, newDeferred)?.let { existing ->
             return existing.await()
         }
         return try {
-            val result = fetchBytes(url, referer)
-            if (result != null) {
+            val result = downloadSegmentMultiRange(url, referer)
+            if (result != null && result.size <= MAX_SINGLE_SEG_CACHE) {
                 segmentCache.put(url, result)
             }
+            newDeferred.complete(result)
             result
+        } catch (_: Exception) {
+            newDeferred.complete(null)
+            null
         } finally {
-            newDeferred.complete(segmentCache.get(url))
             jobs.remove(url)
         }
     }
 
-       private fun updatePrefetch(activeUrl: String, count: Int, ref: String) {
+    private fun updatePrefetch(activeUrl: String, count: Int, ref: String) {
         val m = Regex("""(\d+)(\.(?:ts|png|jpg|m4s).*)$""", RegexOption.IGNORE_CASE).find(activeUrl) ?: return
         val num = m.groupValues[1]
         val next = (1..count).mapNotNull { i ->
-            num.toLongOrNull()?.let { "${activeUrl.substring(0, m.range.first)}${(it + i).toString().padStart(num.length, '0')}${m.groupValues[2]}" }
+            num.toLongOrNull()?.let {
+                "${activeUrl.substring(0, m.range.first)}${(it + i).toString().padStart(num.length, '0')}${m.groupValues[2]}"
+            }
         }
         cancelStalePrefetches((next + activeUrl).toSet())
         prefetchJob?.cancel()
-        prefetchJob = scope.launch { next.filter { segmentCache.get(it) == null && !jobs.containsKey(it) }.forEach { launch { loadShared(it, ref) } } }
+        prefetchJob = scope.launch {
+            for (nextUrl in next) {
+                if (segmentCache.get(nextUrl) == null && !jobs.containsKey(nextUrl)) {
+                    loadShared(nextUrl, ref)
+                }
+            }
+        }
     }
 
     private fun cancelStalePrefetches(keepSet: Set<String>) {
         for (call in client.dispatcher.runningCalls() + client.dispatcher.queuedCalls()) {
             val callUrl = call.request().url.toString()
-            if (call.request().tag() == "prefetch" && callUrl !in keepSet) call.cancel()
-        }
-    }
-
-
-        private fun fetchBytes(url: String, referer: String): ByteArray? {
-        return try {
-            val cleanOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
-            val req = Request.Builder()
-                .url(url)
-                .tag("prefetch")
-                .header("User-Agent", UA)
-                .header("Accept", "*/*")
-                .header("Origin", cleanOrigin)
-                .header("Referer", "$cleanOrigin/")
-                .build()
-
-            client.newCall(req).execute().use { res ->
-                if (res.isSuccessful) res.body?.bytes() else null
+            if (call.request().tag() == "prefetch" && callUrl !in keepSet) {
+                call.cancel()
             }
-        } catch (_: Exception) {
-            null
         }
     }
 
+    private fun fetchWithFinalUrl(url: String, referer: String, retries: Int = 1): Pair<ByteArray, String>? {
+        val origin = extractOrigin(referer)
+        for (attempt in 0..retries) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .tag("prefetch")
+                    .header("User-Agent", UA)
+                    .header("Accept", "*/*")
+                    .header("Origin", origin)
+                    .header("Referer", referer)
+                    .build()
+
+                client.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val bytes = res.body?.bytes()
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            return bytes to res.request.url.toString()
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    private fun extractOrigin(url: String): String {
+        val schemeEnd = url.indexOf("://")
+        if (schemeEnd == -1) return "https://vsmov.com"
+        val pathStart = url.indexOf('/', schemeEnd + 3)
+        return if (pathStart == -1) url else url.substring(0, pathStart)
+    }
 
     private fun parseQuery(query: String): Map<String, String> {
         if (query.isEmpty()) return emptyMap()
-        return query.split("&").mapNotNull { pair ->
-            val idx = pair.indexOf('=')
-            if (idx > 0) {
-                val k = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
-                val v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
-                k to v
-            } else null
-        }.toMap()
+        val result = HashMap<String, String>(2)
+        var start = 0
+        while (start < query.length) {
+            val amp = query.indexOf('&', start)
+            val end = if (amp == -1) query.length else amp
+            val eq = query.indexOf('=', start)
+            if (eq in (start + 1) until end) {
+                val k = URLDecoder.decode(query.substring(start, eq), "UTF-8")
+                val v = URLDecoder.decode(query.substring(eq + 1, end), "UTF-8")
+                result[k] = v
+            }
+            start = end + 1
+        }
+        return result
     }
 
     private fun sendEmpty(sock: Socket, code: Int) {
         try {
             val resp = "HTTP/1.1 $code Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             sock.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+            sock.getOutputStream().flush()
         } catch (_: Exception) {
         }
     }
 }
+

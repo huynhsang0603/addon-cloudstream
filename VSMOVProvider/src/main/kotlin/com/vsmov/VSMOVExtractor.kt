@@ -525,18 +525,17 @@ launch { handleClient(clientSock) }
     }
 }
 
-    private fun fetchBytes(url: String, referer: String): ByteArray? {
+        private fun fetchBytes(url: String, referer: String): ByteArray? {
         return try {
             val cleanOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
-           val req = Request.Builder()
-            url(url)
+            val req = Request.Builder()
+                .url(url)
                 .tag("prefetch")
                 .header("User-Agent", UA)
                 .header("Accept", "*/*")
                 .header("Origin", cleanOrigin)
                 .header("Referer", "$cleanOrigin/")
                 .build()
-
 
             client.newCall(req).execute().use { res ->
                 if (res.isSuccessful) res.body?.bytes() else null
@@ -545,6 +544,7 @@ launch { handleClient(clientSock) }
             null
         }
     }
+
 
     private fun parseQuery(query: String): Map<String, String> {
         if (query.isEmpty()) return emptyMap()

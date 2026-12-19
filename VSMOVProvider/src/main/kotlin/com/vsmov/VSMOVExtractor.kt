@@ -256,8 +256,9 @@ object LocalHlsPool {
         scope.launch {
             while (!socket.isClosed) {
                 try {
-                    val clientSock = socket.accept()
-                    launch { handleClient(clientSock) }
+                    val clientSock = socket.accept().apply { tcpNoDelay = true }
+launch { handleClient(clientSock) }
+
                 } catch (_: Exception) {
                     break
                 }
@@ -423,13 +424,14 @@ object LocalHlsPool {
     private fun streamDirectAndCache(sock: Socket, url: String, referer: String, rangeHeader: String?) {
         try {
             val cleanOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
-            val reqBuilder = Request.Builder()
-                .url(url)
-                .header("User-Agent", UA)
-                .header("Accept", "*/*")
-                .header("Origin", cleanOrigin)
-                .header("Referer", "$cleanOrigin/")
-
+           val req = Request.Builder()
+    .url(url)
+    .tag("prefetch")
+    .header("User-Agent", UA)
+    .header("Accept", "*/*")
+    .header("Origin", cleanOrigin)
+    .header("Referer", "$cleanOrigin/")
+    .build()
             if (!rangeHeader.isNullOrBlank()) {
                 reqBuilder.header("Range", rangeHeader)
             }
@@ -509,17 +511,21 @@ object LocalHlsPool {
         resetAndPrefetch(nextUrls, referer)
     }
 
-    private fun resetAndPrefetch(urls: List<String>, referer: String) {
-        prefetchJob?.cancel()
-        prefetchJob = scope.launch {
-            for (url in urls) {
-                if (segmentCache.get(url) != null || jobs.containsKey(url)) continue
-                launch {
-                    loadShared(url, referer)
-                }
-            }
+   private fun resetAndPrefetch(urls: List<String>, referer: String) {
+    prefetchJob?.cancel()
+    for (call in client.dispatcher.queuedCalls()) {
+        if (call.request().tag() == "prefetch") call.cancel()
+    }
+    for (call in client.dispatcher.runningCalls()) {
+        if (call.request().tag() == "prefetch") call.cancel()
+    }
+    prefetchJob = scope.launch {
+        for (url in urls) {
+            if (segmentCache.get(url) != null || jobs.containsKey(url)) continue
+            launch { loadShared(url, referer) }
         }
     }
+}
 
     private fun fetchBytes(url: String, referer: String): ByteArray? {
         return try {

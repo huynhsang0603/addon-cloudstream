@@ -22,7 +22,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.util.Arrays
+
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -353,9 +353,15 @@ launch { handleClient(clientSock) }
             }
         }
 
-        if (segmentUrls.isNotEmpty()) {
-            resetAndPrefetch(segmentUrls.take(2), referer)
+                val firstTwo = segmentUrls.take(2)
+        cancelStalePrefetches(firstTwo.toSet())
+        prefetchJob?.cancel()
+        if (firstTwo.isNotEmpty()) {
+            prefetchJob = scope.launch {
+                firstTwo.forEach { launch { loadShared(it, referer) } }
+            }
         }
+
 
         val outBytes = rewritten.toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 200 OK\r\n" +
@@ -369,7 +375,7 @@ launch { handleClient(clientSock) }
         out.flush()
     }
     private fun serveSegment(sock: Socket, segUrl: String, referer: String, rangeHeader: String?) {
-        prefetchNextByPattern(segUrl, 2, referer)
+        prefetchNextByPattern(segUrl, 1, referer)
 
         val cached = segmentCache.get(segUrl)
         if (cached != null) {
@@ -429,7 +435,7 @@ launch { handleClient(clientSock) }
     .url(url)
     .header("User-Agent", UA)
     .header("Referer", "$cleanOrigin/")
-
+    .header("Referer", "$cleanOrigin/")
             if (!rangeHeader.isNullOrBlank()) {
                 reqBuilder.header("Range", rangeHeader)
             }
@@ -495,35 +501,24 @@ launch { handleClient(clientSock) }
         }
     }
 
-    private fun prefetchNextByPattern(currentUrl: String, count: Int, referer: String) {
-        val match = Regex("""(\d+)(\.(?:ts|png|jpg|m4s).*)$""", RegexOption.IGNORE_CASE).find(currentUrl) ?: return
-        val numStr = match.groupValues[1]
-        val suffix = match.groupValues[2]
-        val prefix = currentUrl.substring(0, match.range.first)
-        val currentNum = numStr.toLongOrNull() ?: return
-
-        val nextUrls = (1..count).map { offset ->
-            val nextNumStr = (currentNum + offset).toString().padStart(numStr.length, '0')
-            "$prefix$nextNumStr$suffix"
+       private fun updatePrefetch(activeUrl: String, count: Int, ref: String) {
+        val m = Regex("""(\d+)(\.(?:ts|png|jpg|m4s).*)$""", RegexOption.IGNORE_CASE).find(activeUrl) ?: return
+        val num = m.groupValues[1]
+        val next = (1..count).mapNotNull { i ->
+            num.toLongOrNull()?.let { "${activeUrl.substring(0, m.range.first)}${(it + i).toString().padStart(num.length, '0')}${m.groupValues[2]}" }
         }
-        resetAndPrefetch(nextUrls, referer)
+        cancelStalePrefetches((next + activeUrl).toSet())
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch { next.filter { segmentCache.get(it) == null && !jobs.containsKey(it) }.forEach { launch { loadShared(it, ref) } } }
     }
 
-   private fun resetAndPrefetch(urls: List<String>, referer: String) {
-    prefetchJob?.cancel()
-    for (call in client.dispatcher.queuedCalls()) {
-        if (call.request().tag() == "prefetch") call.cancel()
-    }
-    for (call in client.dispatcher.runningCalls()) {
-        if (call.request().tag() == "prefetch") call.cancel()
-    }
-    prefetchJob = scope.launch {
-        for (url in urls) {
-            if (segmentCache.get(url) != null || jobs.containsKey(url)) continue
-            launch { loadShared(url, referer) }
+    private fun cancelStalePrefetches(keepSet: Set<String>) {
+        for (call in client.dispatcher.runningCalls() + client.dispatcher.queuedCalls()) {
+            val callUrl = call.request().url.toString()
+            if (call.request().tag() == "prefetch" && callUrl !in keepSet) call.cancel()
         }
     }
-}
+
 
         private fun fetchBytes(url: String, referer: String): ByteArray? {
         return try {

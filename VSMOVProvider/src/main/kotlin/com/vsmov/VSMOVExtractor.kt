@@ -27,7 +27,7 @@ object VSMOVExtractor {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    suspend fun extractStream(
+        suspend fun extractStream(
         mainUrl: String,
         sourceName: String,
         masterUrl: String? = null,
@@ -46,12 +46,17 @@ object VSMOVExtractor {
         var validDirectM3u8 = masterUrl?.trim().orEmpty()
         if (!validDirectM3u8.startsWith("http") && cleanEmbed.contains("vsmov.com") && cleanEmbed.contains("/video/")) {
             val candidateUrl = cleanEmbed.substringBefore("?").trimEnd('/')
-    .replaceFirst("/video/", "/stream/") + "/master.m3u8"
-val testRes = app.get(
-    candidateUrl,
-    headers = mapOf("User-Agent" to USER_AGENT, "Origin" to embedOrigin, "Referer" to "$embedOrigin/"),
-    timeout = 5L
-).text
+                .replaceFirst("/video/", "/stream/") + "/master.m3u8"
+            try {
+                val testRes = app.get(
+                    candidateUrl,
+                    headers = mapOf(
+                        "User-Agent" to USER_AGENT,
+                        "Origin" to embedOrigin,
+                        "Referer" to "$embedOrigin/"
+                    ),
+                    timeout = 5L
+                ).text
 
                 if (testRes.contains("#EXTM3U")) {
                     validDirectM3u8 = candidateUrl
@@ -63,6 +68,7 @@ val testRes = app.get(
         return try {
             var hasEmitted = false
 
+            
             // 2. NGUỒN 1: Tải đa luồng trực tiếp trên điện thoại (Không qua Render)
             if (validDirectM3u8.startsWith("http")) {
                 emitLink(

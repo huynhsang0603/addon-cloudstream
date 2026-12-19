@@ -430,13 +430,14 @@ launch { handleClient(clientSock) }
 
     private fun streamDirectAndCache(sock: Socket, url: String, referer: String, rangeHeader: String?) {
         try {
-            val cleanOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
-           val req = Request.Builder()
-             val reqBuilder = Request.Builder()
-    .url(url)
-    .header("User-Agent", UA)
-    .header("Referer", "$cleanOrigin/")
-    .header("Referer", "$cleanOrigin/")
+                       val cleanOrigin = Regex("https?://[^/]+").find(referer.trim())?.value ?: "https://vsmov.com"
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Accept", "*/*")
+                .header("Origin", cleanOrigin)
+                .header("Referer", "$cleanOrigin/")
+
             if (!rangeHeader.isNullOrBlank()) {
                 reqBuilder.header("Range", rangeHeader)
             }

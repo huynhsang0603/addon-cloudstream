@@ -536,7 +536,7 @@ launch { handleClient(clientSock) }
                 .header("Accept", "*/*")
                 .header("Origin", cleanOrigin)
                 .header("Referer", "$cleanOrigin/")
-                .build()
+             
 
             client.newCall(req).execute().use { res ->
                 if (res.isSuccessful) res.body?.bytes() else null

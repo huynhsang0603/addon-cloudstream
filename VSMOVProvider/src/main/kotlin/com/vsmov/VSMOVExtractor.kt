@@ -383,6 +383,15 @@ object LocalHlsPool {
         out.flush()
     }
 
+        private fun resolveUrl(path: String, baseUrl: String, originUrl: String): String {
+        return when {
+            path.startsWith("http", ignoreCase = true) -> path
+            path.startsWith("//") -> "https:$path"
+            path.startsWith("/") -> "$originUrl$path"
+            else -> "$baseUrl$path"
+        }
+    }
+
     private fun findTsSyncOffset(data: ByteArray, length: Int = data.size): Int {
         if (length < 376) return 0
         if (data[0] == 0x47.toByte() && data[188] == 0x47.toByte()) return 0

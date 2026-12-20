@@ -33,8 +33,10 @@ object VSMOVExtractor {
         callback: (ExtractorLink) -> Unit,
         seenSubs: MutableSet<String> = mutableSetOf()
     ): Boolean {
+        
         val cleanEmbed = embedUrl?.trim().orEmpty()
         if (!cleanEmbed.startsWith("http")) return false
+        LocalHlsPool.clear()
 
         val embedOrigin = extractOrigin(cleanEmbed)
 
@@ -285,6 +287,14 @@ object LocalHlsPool {
         val encU = URLEncoder.encode(m3u8Url, "UTF-8")
         val encR = URLEncoder.encode(referer, "UTF-8")
         return "http://127.0.0.1:$port/m3u8?u=$encU&r=$encR"
+    }
+
+        fun clear() {
+        prefetchJob?.cancel()
+        cancelStalePrefetches(emptySet())
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        segmentCache.evictAll()
     }
 
     private fun handleClient(sock: Socket) {

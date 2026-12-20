@@ -225,8 +225,8 @@ object LocalHlsPool {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 9; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    private const val MAX_RAM_CACHE_BYTES = 2200 * 1024
-    private const val MAX_SINGLE_SEG_CACHE = 900 * 1024
+    private const val MAX_RAM_CACHE_BYTES = 1200 * 1024
+    private const val MAX_SINGLE_SEG_CACHE = 768 * 1024
     private val URI_REGEX = Regex("""URI="([^"]+)"""")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -362,16 +362,15 @@ object LocalHlsPool {
             }
         }
 
-                val firstTwo = segmentUrls.take(2)
-        cancelStalePrefetches(firstTwo.toSet())
+                       val firstOne = segmentUrls.take(1)
+        cancelStalePrefetches(firstOne.toSet())
         prefetchJob?.cancel()
-        if (firstTwo.isNotEmpty()) {
+        if (firstOne.isNotEmpty()) {
             prefetchJob = scope.launch {
-                for (u in firstTwo) {
-                    loadShared(u, referer)
-                }
+                loadShared(firstOne[0], referer)
             }
         }
+
 
 
         val outBytes = rewritten.toByteArray(Charsets.UTF_8)
@@ -407,12 +406,13 @@ object LocalHlsPool {
         return 0
     }
 
-    private fun serveSegment(sock: Socket, segUrl: String, referer: String, rangeHeader: String?) {
-        updatePrefetch(segUrl, 2, referer)
+        private fun serveSegment(sock: Socket, segUrl: String, referer: String, rangeHeader: String?) {
+        updatePrefetch(segUrl, 1, referer)
 
         val cached = segmentCache.get(segUrl)
         if (cached != null) {
             writeCachedResponse(sock, cached, rangeHeader)
+            if (rangeHeader == null) segmentCache.remove(segUrl)
             return
         }
 
@@ -421,12 +421,14 @@ object LocalHlsPool {
             val data = runBlocking { withTimeoutOrNull(8000) { pendingJob.await() } }
             if (data != null) {
                 writeCachedResponse(sock, data, rangeHeader)
+                if (rangeHeader == null) segmentCache.remove(segUrl)
                 return
             }
         }
 
         streamDirectFallback(sock, segUrl, referer, rangeHeader)
     }
+
 
     private fun writeCachedResponse(sock: Socket, data: ByteArray, rangeHeader: String?) {
         val total = data.size

@@ -225,8 +225,8 @@ object LocalHlsPool {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 9; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-    private const val MAX_RAM_CACHE_BYTES = 1536 * 1024
-    private const val MAX_SINGLE_SEG_CACHE = 768 * 1024
+    private const val MAX_RAM_CACHE_BYTES = 2200 * 1024
+    private const val MAX_SINGLE_SEG_CACHE = 900 * 1024
     private val URI_REGEX = Regex("""URI="([^"]+)"""")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -362,14 +362,17 @@ object LocalHlsPool {
             }
         }
 
-        val firstOne = segmentUrls.take(1)
-        cancelStalePrefetches(firstOne.toSet())
+                val firstTwo = segmentUrls.take(2)
+        cancelStalePrefetches(firstTwo.toSet())
         prefetchJob?.cancel()
-        if (firstOne.isNotEmpty()) {
+        if (firstTwo.isNotEmpty()) {
             prefetchJob = scope.launch {
-                loadShared(firstOne[0], referer)
+                for (u in firstTwo) {
+                    loadShared(u, referer)
+                }
             }
         }
+
 
         val outBytes = rewritten.toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 200 OK\r\n" +
@@ -405,7 +408,7 @@ object LocalHlsPool {
     }
 
     private fun serveSegment(sock: Socket, segUrl: String, referer: String, rangeHeader: String?) {
-        updatePrefetch(segUrl, 1, referer)
+        updatePrefetch(segUrl, 2, referer)
 
         val cached = segmentCache.get(segUrl)
         if (cached != null) {

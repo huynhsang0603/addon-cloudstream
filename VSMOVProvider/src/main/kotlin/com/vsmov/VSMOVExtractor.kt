@@ -286,6 +286,11 @@ object LocalHlsPool {
         val encR = URLEncoder.encode(referer, "UTF-8")
         return "http://127.0.0.1:$localPort/m3u8?u=$encU&r=$encR"
     }
+    fun clear() {
+        inflight.values.forEach { it.cancel() }
+        inflight.clear()
+        cache.evictAll()
+    }
 
 
     private fun handleClient(sock: Socket) {

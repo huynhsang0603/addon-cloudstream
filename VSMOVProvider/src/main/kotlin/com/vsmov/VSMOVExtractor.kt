@@ -224,126 +224,103 @@ object VSMOVExtractor {
 }
 
 object LocalHlsPool {
-    private const val UA =
-        "Mozilla/5.0 (Linux; Android 9; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-
-    private const val MAX_RAM_CACHE_BYTES = 1200 * 1024
-    private const val MAX_SINGLE_SEG_CACHE = 768 * 1024
-    private val URI_REGEX = Regex("""URI="([^"]+)"""")
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val KEY_URI_REGEX = Regex("""URI="([^"]+)"""")
 
-    private val client: OkHttpClient by lazy {
-        val dispatcher = Dispatcher().apply {
-            maxRequests = 4
-            maxRequestsPerHost = 3
-        }
-        OkHttpClient.Builder()
-            .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(2, 15, TimeUnit.SECONDS))
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+    private val isLowRamDevice: Boolean by lazy {
+        val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024 * 1024)
+        maxHeapMb <= 192L
     }
 
-    private val segmentCache = object : LruCache<String, ByteArray>(MAX_RAM_CACHE_BYTES) {
-        override fun sizeOf(key: String, value: ByteArray): Int = value.size
+    private val client = OkHttpClient.Builder()
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = if (isLowRamDevice) 2 else 3 })
+        .connectionPool(ConnectionPool(3, 30, TimeUnit.SECONDS))
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
+        .build()
+
+    private val cache = object : LruCache<String, ByteArray>(
+        if (isLowRamDevice) 5 * 1024 * 1024 else 10 * 1024 * 1024
+    ) {
+        override fun sizeOf(k: String, v: ByteArray) = v.size
     }
 
-    private val jobs = ConcurrentHashMap<String, CompletableDeferred<ByteArray?>>()
-    private var prefetchJob: Job? = null
-    private var serverSocket: ServerSocket? = null
-    private var localPort: Int = 0
+    private val inflight = ConcurrentHashMap<String, CompletableDeferred<ByteArray?>>()
+
+    private var srv: ServerSocket? = null
+    private var port = 0
+    private const val UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     @Synchronized
     private fun ensureStarted(): Int {
-        if (serverSocket != null && !serverSocket!!.isClosed && localPort > 0) {
-            return localPort
-        }
+        if (srv != null && !srv!!.isClosed && port > 0) return port
         val socket = ServerSocket(0)
-        serverSocket = socket
-        localPort = socket.localPort
+        srv = socket
+        port = socket.localPort
 
         scope.launch {
             while (!socket.isClosed) {
                 try {
-                    val clientSock = socket.accept().apply {
-                        tcpNoDelay = true
-                        soTimeout = 15_000
-                    }
+                    val clientSock = socket.accept()
                     launch { handleClient(clientSock) }
                 } catch (_: Exception) {
                     break
                 }
             }
         }
-        return localPort
+        return port
     }
 
-    fun wrapUrl(m3u8Url: String, referer: String): String {
-        val port = ensureStarted()
+        private fun isEveningPeak(): Boolean {
+        val cal = java.util.Calendar.getInstance()
+        val minutes = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        return minutes >= 18 * 60 + 30
+    }
+
+    fun wrapUrl(m3u8Url: String, referer: String, forceProxy: Boolean = true): String {
+        if (!forceProxy && !isEveningPeak()) return m3u8Url
+        val localPort = ensureStarted()
         val encU = URLEncoder.encode(m3u8Url, "UTF-8")
         val encR = URLEncoder.encode(referer, "UTF-8")
-        return "http://127.0.0.1:$port/m3u8?u=$encU&r=$encR"
+        return "http://127.0.0.1:$localPort/m3u8?u=$encU&r=$encR"
     }
 
-        fun clear() {
-        prefetchJob?.cancel()
-        cancelStalePrefetches(emptySet())
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
-        segmentCache.evictAll()
-    }
 
     private fun handleClient(sock: Socket) {
         sock.use { s ->
             try {
-                val reader = BufferedReader(InputStreamReader(s.getInputStream()), 2048)
+                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
                 val requestLine = reader.readLine() ?: return
                 val parts = requestLine.split(" ")
                 if (parts.size < 2) return
 
-                var rangeHeader: String? = null
-                var line: String?
-                while (reader.readLine().also { line = it } != null && line!!.isNotEmpty()) {
-                    if (line!!.startsWith("Range:", ignoreCase = true)) {
-                        rangeHeader = line!!.substringAfter(":").trim()
-                    }
-                }
-
                 val pathAndQuery = parts[1]
-                val queryStr = pathAndQuery.substringAfter("?", "")
-                val params = parseQuery(queryStr)
+                val params = parseQuery(pathAndQuery.substringAfter("?", ""))
                 val targetUrl = params["u"] ?: return
                 val referer = params["r"] ?: "https://vsmov.com"
 
                 if (pathAndQuery.startsWith("/m3u8")) {
                     serveM3u8(s, targetUrl, referer)
                 } else if (pathAndQuery.startsWith("/seg")) {
-                    serveSegment(s, targetUrl, referer, rangeHeader)
+                    serveSegment(s, targetUrl, referer)
                 }
             } catch (_: Exception) {
             }
         }
     }
+
     private fun serveM3u8(sock: Socket, m3u8Url: String, referer: String) {
-        val fetched = fetchWithFinalUrl(m3u8Url, referer, retries = 2)
-        if (fetched == null) {
+        val bytes = fetchBytes(m3u8Url, referer)
+        if (bytes == null) {
             sendEmpty(sock, 502)
             return
         }
 
-        val (bytes, actualUrl) = fetched
         val text = String(bytes, Charsets.UTF_8)
-        if (!text.contains("#EXTM3U")) {
-            sendEmpty(sock, 502)
-            return
-        }
-
-        val baseUrl = actualUrl.substringBeforeLast("/") + "/"
-        val originUrl = extractOrigin(actualUrl)
+        val baseUrl = m3u8Url.substringBeforeLast("/") + "/"
+        val originUrl = Regex("https?://[^/]+").find(m3u8Url)?.value ?: ""
         val encR = URLEncoder.encode(referer, "UTF-8")
         val segmentUrls = mutableListOf<String>()
 
@@ -353,35 +330,28 @@ object LocalHlsPool {
                 line.isEmpty() -> rawLine
                 line.startsWith("#") -> {
                     if (rawLine.contains("URI=\"")) {
-                        URI_REGEX.replace(rawLine) { match ->
-                            val absKey = resolveUrl(match.groupValues[1], baseUrl, originUrl)
-                            """URI="http://127.0.0.1:$localPort/seg?u=${URLEncoder.encode(absKey, "UTF-8")}&r=$encR""""
+                        KEY_URI_REGEX.replace(rawLine) { m ->
+                            val absKey = resolveRel(m.groupValues[1], baseUrl, originUrl)
+                            """URI="http://127.0.0.1:$port/seg?u=${URLEncoder.encode(absKey, "UTF-8")}&r=$encR""""
                         }
                     } else rawLine
                 }
                 else -> {
-                    val absUrl = resolveUrl(line, baseUrl, originUrl)
+                    val absUrl = resolveRel(line, baseUrl, originUrl)
                     val encU = URLEncoder.encode(absUrl, "UTF-8")
                     if (absUrl.contains(".m3u8", ignoreCase = true)) {
-                        "http://127.0.0.1:$localPort/m3u8?u=$encU&r=$encR"
+                        "http://127.0.0.1:$port/m3u8?u=$encU&r=$encR"
                     } else {
                         segmentUrls.add(absUrl)
-                        "http://127.0.0.1:$localPort/seg?u=$encU&r=$encR"
+                        "http://127.0.0.1:$port/seg?u=$encU&r=$encR"
                     }
                 }
             }
         }
 
-                       val firstOne = segmentUrls.take(1)
-        cancelStalePrefetches(firstOne.toSet())
-        prefetchJob?.cancel()
-        if (firstOne.isNotEmpty()) {
-            prefetchJob = scope.launch {
-                loadShared(firstOne[0], referer)
-            }
+        if (segmentUrls.isNotEmpty()) {
+            prefetchList(segmentUrls.take(if (isLowRamDevice) 1 else 2), referer)
         }
-
-
 
         val outBytes = rewritten.toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 200 OK\r\n" +
@@ -395,258 +365,124 @@ object LocalHlsPool {
         out.flush()
     }
 
-        private fun resolveUrl(path: String, baseUrl: String, originUrl: String): String {
-        return when {
-            path.startsWith("http", ignoreCase = true) -> path
-            path.startsWith("//") -> "https:$path"
-            path.startsWith("/") -> "$originUrl$path"
-            else -> "$baseUrl$path"
+    private fun resolveRel(path: String, baseUrl: String, originUrl: String): String = when {
+        path.startsWith("http", ignoreCase = true) -> path
+        path.startsWith("//") -> "https:$path"
+        path.startsWith("/") -> "$originUrl$path"
+        else -> "$baseUrl$path"
+    }
+
+    private suspend fun fetchOrJoin(target: String, ref: String): ByteArray? {
+        cache.get(target)?.let { return it }
+        val promise = CompletableDeferred<ByteArray?>()
+        inflight.putIfAbsent(target, promise)?.let { return it.await() }
+        return try {
+            fetchBytes(target, ref)?.also { cache.put(target, it) }.also { promise.complete(it) }
+        } finally {
+            inflight.remove(target)
         }
     }
 
-    private fun findTsSyncOffset(data: ByteArray, length: Int = data.size): Int {
-        if (length < 376) return 0
-        if (data[0] == 0x47.toByte() && data[188] == 0x47.toByte()) return 0
-        val limit = minOf(length - 188, 1024)
-        for (i in 1 until limit) {
-            if (data[i] == 0x47.toByte() && data[i + 188] == 0x47.toByte()) {
-                return i
-            }
+    private fun serveSegment(sock: Socket, segUrl: String, referer: String) {
+        val isJump = cache.get(segUrl) == null && !inflight.containsKey(segUrl)
+        if (isJump) {
+            inflight.keys.filter { it != segUrl }.forEach { inflight.remove(it)?.cancel() }
+            client.dispatcher.cancelAll()
         }
-        return 0
-    }
+        prefetchNextByPattern(segUrl, if (isLowRamDevice) 1 else 2, referer)
 
-        private fun serveSegment(sock: Socket, segUrl: String, referer: String, rangeHeader: String?) {
-        updatePrefetch(segUrl, 1, referer)
-
-        val cached = segmentCache.get(segUrl)
-        if (cached != null) {
-            writeCachedResponse(sock, cached, rangeHeader)
-            if (rangeHeader == null) segmentCache.remove(segUrl)
+        val data = runBlocking { fetchOrJoin(segUrl, referer) }
+        if (data == null) {
+            sendEmpty(sock, 502)
             return
         }
 
-        val pendingJob = jobs[segUrl]
-        if (pendingJob != null) {
-            val data = runBlocking { withTimeoutOrNull(8000) { pendingJob.await() } }
-            if (data != null) {
-                writeCachedResponse(sock, data, rangeHeader)
-                if (rangeHeader == null) segmentCache.remove(segUrl)
-                return
-            }
-        }
-
-        streamDirectFallback(sock, segUrl, referer, rangeHeader)
-    }
-
-
-    private fun writeCachedResponse(sock: Socket, data: ByteArray, rangeHeader: String?) {
-        val total = data.size
-        val start = rangeHeader?.substringAfter("bytes=", "")?.substringBefore("-")?.toIntOrNull() ?: 0
-        val endReq = rangeHeader?.substringAfter("-", "")?.toIntOrNull()
+        val header = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: video/mp2t\r\n" +
+            "Content-Length: ${data.size}\r\n" +
+            "Accept-Ranges: bytes\r\n" +
+            "Connection: close\r\n\r\n"
 
         val out = sock.getOutputStream()
-        if (start > 0 || endReq != null) {
-            val safeStart = start.coerceIn(0, (total - 1).coerceAtLeast(0))
-            val safeEnd = (endReq ?: (total - 1)).coerceIn(safeStart, (total - 1).coerceAtLeast(0))
-            val length = safeEnd - safeStart + 1
-            val header = "HTTP/1.1 206 Partial Content\r\n" +
-                "Content-Type: video/mp2t\r\n" +
-                "Content-Range: bytes $safeStart-$safeEnd/$total\r\n" +
-                "Content-Length: $length\r\n" +
-                "Accept-Ranges: bytes\r\n" +
-                "Connection: close\r\n\r\n"
-            out.write(header.toByteArray(Charsets.UTF_8))
-            out.write(data, safeStart, length)
-        } else {
-            val header = "HTTP/1.1 200 OK\r\n" +
-                "Content-Type: video/mp2t\r\n" +
-                "Content-Length: $total\r\n" +
-                "Accept-Ranges: bytes\r\n" +
-                "Connection: close\r\n\r\n"
-            out.write(header.toByteArray(Charsets.UTF_8))
-            out.write(data)
-        }
+        out.write(header.toByteArray(Charsets.UTF_8))
+        out.write(data)
         out.flush()
+        cache.remove(segUrl)
     }
-    private fun streamDirectFallback(sock: Socket, url: String, referer: String, rangeHeader: String?) {
-        val origin = extractOrigin(referer)
-        for (attempt in 0..1) {
+
+    private fun prefetchNextByPattern(currentUrl: String, count: Int, referer: String) {
+        val match = Regex("""(\d+)(\.(?:ts|png|jpg|m4s).*)$""", RegexOption.IGNORE_CASE).find(currentUrl) ?: return
+        val numStr = match.groupValues[1]
+        val suffix = match.groupValues[2]
+        val prefix = currentUrl.substring(0, match.range.first)
+        val currentNum = numStr.toLongOrNull() ?: return
+
+        val nextUrls = (1..count).map { offset ->
+            val nextNumStr = (currentNum + offset).toString().padStart(numStr.length, '0')
+            "$prefix$nextNumStr$suffix"
+        }
+        prefetchList(nextUrls, referer)
+    }
+
+    private fun prefetchList(urls: List<String>, referer: String) {
+        for (url in urls) {
+            if (cache.get(url) != null || inflight.containsKey(url)) continue
+            scope.launch {
+                fetchOrJoin(url, referer)
+            }
+        }
+    }
+
+    private fun fetchBytes(url: String, referer: String): ByteArray? {
+        val origin = Regex("https?://[^/]+").find(referer)?.value ?: "https://vsmov.com"
+        repeat(2) { attempt ->
             try {
                 val req = Request.Builder()
                     .url(url)
-                    .tag("active")
                     .header("User-Agent", UA)
                     .header("Accept", "*/*")
                     .header("Origin", origin)
-                    .header("Referer", referer)
-                    .apply { if (!rangeHeader.isNullOrBlank()) header("Range", rangeHeader) }
+                    .header("Referer", if (referer.endsWith("/")) referer else "$referer/")
                     .build()
-
-                client.newCall(req).execute().use { res ->
-                    val body = res.body
-                    if (!res.isSuccessful || body == null) {
-                        if (attempt == 1) sendEmpty(sock, 502)
-                        return@use
-                    }
-
-                    val buf = ByteArray(8192)
-                    val input = body.byteStream()
-                    val firstRead = input.read(buf)
-                    if (firstRead <= 0) {
-                        if (attempt == 1) sendEmpty(sock, 502)
-                        return@use
-                    }
-
-                    val skip = if (rangeHeader.isNullOrBlank()) findTsSyncOffset(buf, firstRead) else 0
-                    val rawLen = body.contentLength()
-                    val cleanLen = if (rawLen >= 0) (rawLen - skip).coerceAtLeast(0) else -1
-                    val status = if (res.code == 206) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n"
-
-                    val hdr = StringBuilder(status)
-                        .append("Content-Type: video/mp2t\r\n")
-                        .append("Accept-Ranges: bytes\r\n")
-                    res.header("Content-Range")?.let { hdr.append("Content-Range: $it\r\n") }
-                    if (cleanLen >= 0) hdr.append("Content-Length: $cleanLen\r\n")
-                    hdr.append("Connection: close\r\n\r\n")
-
-                    val out = sock.getOutputStream()
-                    out.write(hdr.toString().toByteArray(Charsets.UTF_8))
-
-                    val validFirst = firstRead - skip
-                    val canCache = rangeHeader.isNullOrBlank() && cleanLen in 1..MAX_SINGLE_SEG_CACHE
-                    val cacheBuf = if (canCache) ByteArrayOutputStream(cleanLen.toInt()) else null
-
-                    if (validFirst > 0) {
-                        out.write(buf, skip, validFirst)
-                        cacheBuf?.write(buf, skip, validFirst)
-                    }
-
-                    var n: Int
-                    while (input.read(buf).also { n = it } != -1) {
-                        out.write(buf, 0, n)
-                        cacheBuf?.write(buf, 0, n)
-                    }
-                    out.flush()
-                    if (cacheBuf != null) segmentCache.put(url, cacheBuf.toByteArray())
-                    return
-                }
-            } catch (_: Exception) {
-                if (attempt == 1) sendEmpty(sock, 502)
-            }
-        }
-    }
-
-    private suspend fun loadShared(url: String, referer: String): ByteArray? {
-        segmentCache.get(url)?.let { return it }
-        val deferred = CompletableDeferred<ByteArray?>()
-        jobs.putIfAbsent(url, deferred)?.let { return it.await() }
-        return try {
-            val raw = fetchWithFinalUrl(url, referer, retries = 1)?.first
-            val clean = if (raw != null) {
-                val skip = findTsSyncOffset(raw)
-                if (skip > 0) raw.copyOfRange(skip, raw.size) else raw
-            } else null
-
-            if (clean != null && clean.size <= MAX_SINGLE_SEG_CACHE) {
-                segmentCache.put(url, clean)
-            }
-            deferred.complete(clean)
-            clean
-        } catch (_: Exception) {
-            deferred.complete(null)
-            null
-        } finally {
-            jobs.remove(url)
-        }
-    }
-
-
-    private fun updatePrefetch(activeUrl: String, count: Int, ref: String) {
-        val m = Regex("""(\d+)(\.(?:ts|png|jpg|m4s).*)$""", RegexOption.IGNORE_CASE).find(activeUrl) ?: return
-        val num = m.groupValues[1]
-        val next = (1..count).mapNotNull { i ->
-            num.toLongOrNull()?.let {
-                "${activeUrl.substring(0, m.range.first)}${(it + i).toString().padStart(num.length, '0')}${m.groupValues[2]}"
-            }
-        }
-        cancelStalePrefetches((next + activeUrl).toSet())
-        prefetchJob?.cancel()
-        prefetchJob = scope.launch {
-            for (nextUrl in next) {
-                if (segmentCache.get(nextUrl) == null && !jobs.containsKey(nextUrl)) {
-                    loadShared(nextUrl, ref)
-                }
-            }
-        }
-    }
-
-    private fun cancelStalePrefetches(keepSet: Set<String>) {
-        for (call in client.dispatcher.runningCalls() + client.dispatcher.queuedCalls()) {
-            val callUrl = call.request().url.toString()
-            if (call.request().tag() == "prefetch" && callUrl !in keepSet) {
-                call.cancel()
-            }
-        }
-    }
-
-    private fun fetchWithFinalUrl(url: String, referer: String, retries: Int = 1): Pair<ByteArray, String>? {
-        val origin = extractOrigin(referer)
-        for (attempt in 0..retries) {
-            try {
-                val req = Request.Builder()
-                    .url(url)
-                    .tag("prefetch")
-                    .header("User-Agent", UA)
-                    .header("Accept", "*/*")
-                    .header("Origin", origin)
-                    .header("Referer", referer)
-                    .build()
-
                 client.newCall(req).execute().use { res ->
                     if (res.isSuccessful) {
-                        val bytes = res.body?.bytes()
-                        if (bytes != null && bytes.isNotEmpty()) {
-                            return bytes to res.request.url.toString()
-                        }
+                        val raw = res.body?.bytes() ?: return null
+                        return if (url.contains(".m3u8", ignoreCase = true)) raw else cleanTsBytes(raw)
                     }
                 }
             } catch (_: Exception) {
             }
+            if (attempt == 0) Thread.sleep(300L)
         }
         return null
     }
 
-    private fun extractOrigin(url: String): String {
-        val schemeEnd = url.indexOf("://")
-        if (schemeEnd == -1) return "https://vsmov.com"
-        val pathStart = url.indexOf('/', schemeEnd + 3)
-        return if (pathStart == -1) url else url.substring(0, pathStart)
-    }
-
     private fun parseQuery(query: String): Map<String, String> {
         if (query.isEmpty()) return emptyMap()
-        val result = HashMap<String, String>(2)
-        var start = 0
-        while (start < query.length) {
-            val amp = query.indexOf('&', start)
-            val end = if (amp == -1) query.length else amp
-            val eq = query.indexOf('=', start)
-            if (eq in (start + 1) until end) {
-                val k = URLDecoder.decode(query.substring(start, eq), "UTF-8")
-                val v = URLDecoder.decode(query.substring(eq + 1, end), "UTF-8")
-                result[k] = v
+        return query.split("&").mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx > 0) {
+                val k = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
+                val v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                k to v
+            } else null
+        }.toMap()
+    }
+
+    private fun cleanTsBytes(data: ByteArray): ByteArray {
+        if (data.size < 376 || data[0] == 0x47.toByte()) return data
+        for (pos in 1 until minOf(data.size - 188, 4096)) {
+            if (data[pos] == 0x47.toByte() && data[pos + 188] == 0x47.toByte()) {
+                return data.copyOfRange(pos, data.size)
             }
-            start = end + 1
         }
-        return result
+        return data
     }
 
     private fun sendEmpty(sock: Socket, code: Int) {
         try {
             val resp = "HTTP/1.1 $code Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             sock.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
-            sock.getOutputStream().flush()
         } catch (_: Exception) {
         }
     }
